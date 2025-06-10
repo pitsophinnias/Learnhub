@@ -36,11 +36,12 @@ const authenticateToken = (req, res, next) => {
 
 // PostgreSQL Connection
 const pool = new Pool({
-    user: 'postgres',
-    host: 'localhost',
-    database: 'learnhub',
-    password: 'REDACTED',
-    port: 5432,
+    user: process.env.DB_USER || 'postgres',
+    host: process.env.DB_HOST || 'localhost',
+    database: process.env.DB_NAME || 'learnhub',
+    password: process.env.DB_PASSWORD || 'REDACTED',
+    port: process.env.DB_PORT || 5432,
+    connectionString: process.env.DATABASE_URL || 'postgres://postgres:REDACTED@localhost:5432/learnhub',
 });
 
 pool.connect((err, client, release) => {
