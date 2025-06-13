@@ -10,14 +10,16 @@ const jwt = require('jsonwebtoken');
 const app = express();
 const PORT = process.env.PORT || 3000;
 
-const JWT_SECRET = process.env.JWT_SECRET || 'REDACTED';
-const DELETE_PASSWORD_HASH = '$2b$10$9k3Qz8J8k2j3m4n5p6q7r8s9t0u1v2w3x4y5z6a7b8c9d0e1f2g3';
+const JWT_SECRET = process.env.JWT_SECRET || 'REDACTED'; // Secure in production
+const DELETE_PASSWORD_HASH = '$2b$10$9k3Qz8J8k2j3m4n5p6q7r8s9t0u1v2w3x4y5z6a7b8c9d0e1f2g3'; // Hashed "phinnyonly"
 
+//Middleware
 app.use(cors());
 app.use(bodyParser.json());
 app.use('/images', express.static(path.join(__dirname, 'images')));
 app.use(express.static(path.join(__dirname, '.')));
 
+//authentication middleware
 const authenticateToken = (req, res, next) => {
     const token = req.headers['authorization']?.split(' ')[1];
     if (!token) return res.status(401).json({ error: 'Access denied' });
@@ -31,40 +33,29 @@ const authenticateToken = (req, res, next) => {
     }
 };
 
+//PostgreSQL Connection
 const pool = new Pool({
-    connectionString: process.env.DATABASE_URL,
-    ssl: process.env.NODE_ENV === 'production' ? { rejectUnauthorized: false } : false,
-    max: 20,
-    idleTimeoutMillis: 30000,
-    connectionTimeoutMillis: 10000,
+    user: process.env.DB_USER || 'postgres',
+    host: process.env.DB_HOST || 'localhost',
+    database: process.env.DB_NAME || 'learnhub',
+    password: process.env.DB_PASSWORD || 'REDACTED',
+    port: process.env.DB_PORT || 5432,
 });
 
-async function testDatabaseConnection() {
-    let retries = 5;
-    while (retries > 0) {
-        try {
-            const client = await pool.connect();
-            console.log('Database connected successfully');
-            await client.query('SELECT NOW()');
-            client.release();
-            return;
-        } catch (err) {
-            console.error(`Database connection attempt failed (${retries} retries left):`, err.message, err.stack);
-            retries--;
-            if (retries === 0) {
-                console.error('Failed to connect to database after retries');
-                process.exit(1);
-            }
-            await new Promise(resolve => setTimeout(resolve, 5000));
-        }
+pool.connect((err, client, release) => {
+    if (err) {
+        console.error('Database connection error:', err.stack);
+    } else {
+        console.log('Database connected successfully');
+        release();
     }
-}
+});
 
-testDatabaseConnection();
-
+//Create HTTP server and Websocket clients
 const server = http.createServer(app);
 const wss = new WebSocket.Server({ server });
 
+// Map to store admin WebSocket connections by admin ID
 const adminClients = new Map();
 
 wss.on('connection', (ws, req) => {
@@ -103,8 +94,10 @@ wss.on('error', (error) => {
     console.error('WebSocket server error:', error);
 });
 
+// Store all clients (for debugging)
 const clients = new Set();
 
+// Fnction to broadcast notifications
 function broadcastNotification(type) {
     console.log('Broadcasting notification:', type);
     let clientCount = 0;
@@ -127,6 +120,7 @@ function broadcastNotification(type) {
     console.log(`Notification sent to ${clientCount} admin clients`);
 }
 
+// Verify delete password endpoint
 app.post('/api/verify-delete-password', async (req, res) => {
     try {
         const { password } = req.body;
@@ -141,26 +135,31 @@ app.post('/api/verify-delete-password', async (req, res) => {
     }
 });
 
+// Admin Registration Endpoint
 app.post('/api/admin/register', async (req, res) => {
     try {
         const { tutorId, username, password } = req.body;
         console.log('Admin registration attempt:', { tutorId, username });
-
+		
+		// Validate tutor ID exists
         const tutorResult = await pool.query('SELECT id FROM tutors WHERE id = $1', [tutorId]);
         if (tutorResult.rows.length === 0) {
             console.log('Tutor not found:', tutorId);
             return res.status(400).json({ error: 'Invalid tutor ID' });
         }
-
+		
+		// Check if username alread exists
         const existingUser = await pool.query('SELECT id FROM admin_users WHERE username = $1', [username]);
         if (existingUser.rows.length > 0) {
             console.log('Username already exists:', username);
             return res.status(400).json({ error: 'Username already exists' });
         }
-
+		
+		// Hash password
         const saltRounds = 10;
         const passwordHash = await bcrypt.hash(password, saltRounds);
 
+		// Insert new admin user
         const result = await pool.query(
             'INSERT INTO admin_users (tutor_id, username, password_hash) VALUES ($1, $2, $3) RETURNING id, username',
             [tutorId, username, passwordHash]
@@ -174,6 +173,7 @@ app.post('/api/admin/register', async (req, res) => {
     }
 });
 
+// Admin Login Endpoint
 app.post('/api/admin/login', async (req, res) => {
     try {
         const { username, password } = req.body;
@@ -202,6 +202,7 @@ app.post('/api/admin/login', async (req, res) => {
     }
 });
 
+// Contact Form Endpoint
 app.post('/api/contact', async (req, res) => {
     try {
         const { name, number, message } = req.body;
@@ -219,6 +220,7 @@ app.post('/api/contact', async (req, res) => {
     }
 });
 
+// Get All Contact Messages (Protected)
 app.get('/api/contacts', authenticateToken, async (req, res) => {
     try {
         const result = await pool.query('SELECT * FROM contacts ORDER BY created_at DESC');
@@ -230,6 +232,7 @@ app.get('/api/contacts', authenticateToken, async (req, res) => {
     }
 });
 
+// Delete Contact (Protected)
 app.delete('/api/contacts/:number', authenticateToken, async (req, res) => {
     try {
         const { number } = req.params;
@@ -248,23 +251,27 @@ app.delete('/api/contacts/:number', authenticateToken, async (req, res) => {
     }
 });
 
+// Get Tutors by Subject
 app.get('/api/tutors/:subject', async (req, res) => {
     try {
         const subject = req.params.subject.toLowerCase();
-        console.log('Fetching tutors for subject:', subject);
+        console.log('Fetching tutors for:', subject);
         const result = await pool.query(
-            `SELECT DISTINCT t.* FROM tutors t, jsonb_array_elements(t.subjects) AS s
-             WHERE s->>'value' ILIKE $1`,
+            'SELECT * FROM tutors WHERE subjects ? $1',
             [subject]
         );
         console.log('Tutors found:', result.rows);
+        if (result.rows.length === 0) {
+            console.log(`No tutors found for subject: ${subject}`);
+        }
         res.status(200).json(result.rows);
     } catch (error) {
-        console.error('Error fetching tutors:', error.message, error.stack);
-        res.status(500).json({ error: 'Error fetching tutors', details: error.message });
+        console.error('Error fetching tutors:', error.message);
+        res.status(500).json({ error: 'Error fetching tutors' });
     }
 });
 
+// Create Booking
 app.post('/api/bookings', async (req, res) => {
     try {
         const { tutorId, subject, userNumber, schedule } = req.body;
@@ -282,6 +289,7 @@ app.post('/api/bookings', async (req, res) => {
     }
 });
 
+// Get All Bookings (Protected)
 app.get('/api/bookings', authenticateToken, async (req, res) => {
     try {
         const result = await pool.query(
@@ -295,6 +303,7 @@ app.get('/api/bookings', authenticateToken, async (req, res) => {
     }
 });
 
+// Delete Booking (Protected)
 app.delete('/api/bookings/:id', authenticateToken, async (req, res) => {
     try {
         const { id } = req.params;
