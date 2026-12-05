@@ -18,6 +18,7 @@ const crypto = require('crypto');
 
 // Payment microservice router
 const paymentRoutes   = require('./payment-service/paymentRoutes');
+const RESOURCE_PRICES = require('./payment-service/catalogue');
 // Solution requests router
 const solutionRoutes  = require('./payment-service/solutionRoutes');
 // AI question generation proxy (HuggingFace — avoids browser CORS)
@@ -1166,7 +1167,8 @@ app.post('/api/admin/archive-old-bookings', authenticateToken, async (req, res) 
             await client.query('BEGIN');
 
             const oldBookings = await client.query(
-                `SELECT * FROM bookings WHERE created_at < NOW() - INTERVAL '${days} days'`
+                'SELECT * FROM bookings WHERE created_at < NOW() - make_interval(days => $1::int)',
+                [days]
             );
 
             if (oldBookings.rows.length === 0) {
@@ -1197,6 +1199,23 @@ app.post('/api/admin/archive-old-bookings', authenticateToken, async (req, res) 
     } catch (error) {
         console.error('Error archiving bookings:', error.message);
         res.status(500).json({ error: 'Error archiving bookings' });
+    }
+});
+
+app.delete('/api/admin/clear-old-archives', authenticateToken, async (req, res) => {
+    try {
+        const days = Number(req.body.olderThanDays);
+        if (!Number.isInteger(days) || days < 1) {
+            return res.status(400).json({ error: 'olderThanDays must be a whole number of 1 or more' });
+        }
+        const result = await pool.query(
+            'DELETE FROM bookings_archive WHERE archived_at < NOW() - make_interval(days => $1::int)',
+            [days]
+        );
+        res.json({ deleted: result.rowCount });
+    } catch (error) {
+        console.error('Error clearing archives:', error.message);
+        res.status(500).json({ error: 'Error clearing archives' });
     }
 });
 
@@ -1692,84 +1711,6 @@ app.get('/api/student/profile', authenticateStudent, async (req, res) => {
     }
 });
 
-// ── Activate Core Bundle (demo / manual) ──────
-// For real payments, the matching engine in payment-service activates the bundle.
-// This endpoint handles the demo "Activate Now" button on the dashboard.
-app.post('/api/student/activate-bundle', authenticateStudent, async (req, res) => {
-    const client = await pool.connect();
-    try {
-        await client.query('BEGIN');
-        const studentId = req.student.id;
-
-        // Check if already active
-        const bundleCheck = await client.query(
-            'SELECT is_active FROM core_bundle_status WHERE student_id = $1',
-            [studentId]
-        );
-        const existing = bundleCheck.rows[0];
-        if (existing?.is_active) {
-            await client.query('ROLLBACK');
-            return res.status(400).json({ error: 'Core Bundle is already active' });
-        }
-
-        // Upsert bundle — try with expires_at first (post-migration), fall back without it
-        try {
-            await client.query(
-                `INSERT INTO core_bundle_status
-                    (student_id, is_active, activated_at, expires_at, points_awarded)
-                 VALUES ($1, true, NOW(), NOW() + INTERVAL '31 days', 100)
-                 ON CONFLICT (student_id) DO UPDATE
-                   SET is_active    = true,
-                       activated_at = NOW(),
-                       expires_at   = NOW() + INTERVAL '31 days'`,
-                [studentId]
-            );
-        } catch (_) {
-            // expires_at column not yet added — insert without it
-            await client.query(
-                `INSERT INTO core_bundle_status
-                    (student_id, is_active, activated_at, points_awarded)
-                 VALUES ($1, true, NOW(), 100)
-                 ON CONFLICT (student_id) DO UPDATE
-                   SET is_active    = true,
-                       activated_at = NOW()`,
-                [studentId]
-            );
-        }
-
-        // Award 100 points
-        await client.query(
-            'UPDATE students SET points_balance = points_balance + 100 WHERE id = $1',
-            [studentId]
-        );
-        await client.query(
-            `INSERT INTO points_ledger (student_id, delta, source, note)
-             VALUES ($1, 100, 'bundle_activation', 'Core Bundle demo activation')`,
-            [studentId]
-        );
-
-        await client.query('COMMIT');
-
-        const updated = await pool.query(
-            'SELECT points_balance, COALESCE(cash_balance, 0) AS cash_balance FROM students WHERE id = $1',
-            [studentId]
-        );
-
-        broadcastNotification('bundle_activated');
-        res.json({
-            message: 'Core Bundle activated',
-            pointsBalance: updated.rows[0].points_balance,
-            cashBalance:   parseFloat(updated.rows[0].cash_balance || 0),
-        });
-    } catch (error) {
-        await client.query('ROLLBACK');
-        console.error('Activate bundle error:', error.message);
-        res.status(500).json({ error: 'Error activating bundle' });
-    } finally {
-        client.release();
-    }
-});
-
 // ── Track free exam used (server-side) ────────
 app.post('/api/student/free-exam-used', authenticateStudent, async (req, res) => {
     try {
@@ -1995,79 +1936,51 @@ app.get('/api/student/leaderboard', async (req, res) => {
 });
 
 // ── Purchase resource ─────────────────────────
+// Wallet only. The price comes from the server's catalogue.
 app.post('/api/student/resource-purchases', authenticateStudent, async (req, res) => {
+    const resourceId = Number(req.body.resourceId);
+    const price      = RESOURCE_PRICES[resourceId];
+    if (!price || req.body.method !== 'cash') {
+        return res.status(400).json({ error: 'Unknown resource or payment method' });
+    }
+    const studentId = req.student.id;
+    const client = await pool.connect();
     try {
-        const { resourceId, method, pointsSpent, cashSpent } = req.body;
-        const studentId = req.student.id;
-
-        if (method === 'points') {
-            const student = await pool.query('SELECT points_balance FROM students WHERE id = $1', [studentId]);
-            if (student.rows[0].points_balance < pointsSpent) {
-                return res.status(400).json({ error: 'Insufficient points' });
-            }
-            await pool.query(
-                'UPDATE students SET points_balance = points_balance - $1 WHERE id = $2',
-                [pointsSpent, studentId]
-            );
-            await pool.query(
-                `INSERT INTO points_ledger (student_id, delta, source, note)
-                 VALUES ($1, $2, 'resource_purchase', 'Resource purchased with points')`,
-                [studentId, -pointsSpent]
-            );
-        }
-
-        if (method === 'cash') {
-            const student = await pool.query('SELECT cash_balance FROM students WHERE id = $1', [studentId]);
-            if (parseFloat(student.rows[0].cash_balance) < parseFloat(cashSpent)) {
-                return res.status(400).json({ error: 'Insufficient wallet balance' });
-            }
-            const newBal = parseFloat(student.rows[0].cash_balance) - parseFloat(cashSpent);
-            await pool.query(
-                'UPDATE students SET cash_balance = $1 WHERE id = $2',
-                [newBal, studentId]
-            );
-            await pool.query(
-                `INSERT INTO wallet_transactions
-                    (student_id, amount, balance_after, type, source, note)
-                 VALUES ($1, $2, $3, 'debit', 'store_purchase', 'Resource purchased with cash')`,
-                [studentId, -cashSpent, newBal]
-            );
-        }
-
-        await pool.query(
-            `INSERT INTO resource_purchases (student_id, resource_id, method, points_spent, cash_spent)
-             VALUES ($1, $2, $3, $4, $5)
-             ON CONFLICT (student_id, resource_id) DO NOTHING`,
-            [studentId, resourceId, method, pointsSpent || 0, cashSpent || 0]
+        await client.query('BEGIN');
+        // Lock the wallet so two requests cannot spend the same money
+        const student = await client.query(
+            'SELECT cash_balance FROM students WHERE id = $1 FOR UPDATE', [studentId]
         );
-
+        const added = await client.query(
+            `INSERT INTO resource_purchases (student_id, resource_id, method, points_spent, cash_spent)
+             VALUES ($1, $2, 'cash', 0, $3)
+             ON CONFLICT (student_id, resource_id) DO NOTHING`,
+            [studentId, resourceId, price]
+        );
+        if (added.rowCount === 0) {
+            await client.query('ROLLBACK');
+            return res.status(200).json({ message: 'Already purchased' });
+        }
+        const newBal = Number(student.rows[0].cash_balance) - price;
+        if (newBal < 0) {
+            await client.query('ROLLBACK');
+            return res.status(400).json({ error: 'Insufficient wallet balance' });
+        }
+        await client.query('UPDATE students SET cash_balance = $1 WHERE id = $2', [newBal, studentId]);
+        await client.query(
+            `INSERT INTO wallet_transactions
+                (student_id, amount, balance_after, type, source, note)
+             VALUES ($1, $2, $3, 'debit', 'store_purchase', 'Resource purchased with cash')`,
+            [studentId, -price, newBal]
+        );
+        await client.query('COMMIT');
         res.status(201).json({ message: 'Purchase recorded' });
     } catch (error) {
+        await client.query('ROLLBACK');
         console.error('Resource purchase error:', error.message);
         res.status(500).json({ error: 'Error recording purchase' });
-    }
-});
-
-// ── Update student points ─────────────────────
-app.put('/api/student/points', authenticateStudent, async (req, res) => {
-    try {
-        const { delta, source, note } = req.body;
-        const studentId = req.student.id;
-
-        await pool.query(
-            'UPDATE students SET points_balance = GREATEST(0, points_balance + $1) WHERE id = $2',
-            [delta, studentId]
-        );
-        await pool.query(
-            `INSERT INTO points_ledger (student_id, delta, source, note) VALUES ($1, $2, $3, $4)`,
-            [studentId, delta, source || 'adjustment', note || '']
-        );
-
-        const updated = await pool.query('SELECT points_balance FROM students WHERE id = $1', [studentId]);
-        res.json({ pointsBalance: updated.rows[0].points_balance });
-    } catch (error) {
-        console.error('Update points error:', error.message);
-        res.status(500).json({ error: 'Error updating points' });
+    } finally {
+        client.release();
     }
 });
 

@@ -391,20 +391,26 @@ module.exports = function makePaymentRouter(pool, authenticateStudent, authentic
       if (purpose === 'study_plan') {
         // ── STUDY PLAN PURCHASE: M10 per subject — unlock study plans for this student ──
         // We grant coreBundleActive so they can create plans (same flag, cheaper price)
-        await pool.query(`
+        await client.query(`
           INSERT INTO core_bundle_status (student_id, is_active, activated_at, expires_at, amount_paid)
           VALUES ($1, true, NOW(), NOW() + INTERVAL '365 days', $2)
           ON CONFLICT (student_id) DO UPDATE
             SET is_active = true, activated_at = NOW(),
                 expires_at = GREATEST(core_bundle_status.expires_at, NOW() + INTERVAL '365 days'),
-                amount_paid = core_bundle_status.amount_paid + $2
+                amount_paid = COALESCE(core_bundle_status.amount_paid, 0) + $2
         `, [studentId, creditAmount]);
 
-        await pool.query(`
-          INSERT INTO wallet_transactions (student_id, amount, balance_after, description)
-          VALUES ($1, $2, (SELECT COALESCE(cash_balance,0) FROM students WHERE id=$1), $3)
-        `, [studentId, creditAmount,
-            `Study plan purchase M${creditAmount} — confirmed by ${adminName}`]);
+        // Money in and straight out again, so the wallet balance is unchanged.
+        await client.query(`
+          INSERT INTO wallet_transactions (student_id, amount, balance_after, type, source, note)
+          SELECT id, $2::numeric, cash_balance + $2::numeric, 'credit', 'manual', $3 FROM students WHERE id = $1
+        `, [studentId, creditAmount, `Study plan payment confirmed by ${adminName}`]);
+        await client.query(`
+          INSERT INTO wallet_transactions (student_id, amount, balance_after, type, source, note)
+          SELECT id, -($2::numeric), cash_balance, 'debit', 'study_plan_purchase', 'Study plan unlocked'
+          FROM students WHERE id = $1
+        `, [studentId, creditAmount]);
+        await client.query('COMMIT');
 
         console.log('[Payment Admin] Study plan unlocked for student', studentId);
         return res.json({ message: 'Study plan purchase confirmed', studentId, creditAmount });
