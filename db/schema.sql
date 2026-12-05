@@ -63,6 +63,7 @@ CREATE TABLE study_plans (
     subjects   TEXT[]  NOT NULL,                         -- [code] a list is inserted; [GUESS] array, not JSON
     weeks      INTEGER NOT NULL,
     is_pro     BOOLEAN NOT NULL DEFAULT FALSE,
+    plan_data  JSONB,                                    -- [code] the whole plan as the page builds it
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()        -- [code] needs a default
 );
 

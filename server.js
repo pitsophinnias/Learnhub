@@ -19,6 +19,7 @@ const crypto = require('crypto');
 // Payment microservice router
 const paymentRoutes   = require('./payment-service/paymentRoutes');
 const RESOURCE_PRICES = require('./payment-service/catalogue');
+const studyPlanRoutes = require('./study_plan_routes');
 // Solution requests router
 const solutionRoutes  = require('./payment-service/solutionRoutes');
 // AI question generation proxy (HuggingFace — avoids browser CORS)
@@ -1725,133 +1726,8 @@ app.post('/api/student/free-exam-used', authenticateStudent, async (req, res) =>
     }
 });
 
-// ── Study Plans — save ────────────────────────
-app.post('/api/student/study-plans', authenticateStudent, async (req, res) => {
-    try {
-        const { subjects, weeks, isPro, aggression, weeksData } = req.body;
-        const studentId = req.student.id;
-
-        if (isPro) {
-            const student = await pool.query('SELECT points_balance FROM students WHERE id = $1', [studentId]);
-            if (student.rows[0].points_balance < 20) {
-                return res.status(400).json({ error: 'Insufficient points. Need 20 points to generate a Pro plan.' });
-            }
-            await pool.query('UPDATE students SET points_balance = points_balance - 20 WHERE id = $1', [studentId]);
-            await pool.query(
-                `INSERT INTO points_ledger (student_id, delta, source, note)
-                 VALUES ($1, -20, 'plan_generation', $2)`,
-                [studentId, `Pro plan generated: ${subjects.join(', ')}`]
-            );
-        }
-
-        const planResult = await pool.query(
-            `INSERT INTO study_plans (student_id, subjects, weeks, is_pro)
-             VALUES ($1, $2, $3, $4) RETURNING id`,
-            [studentId, subjects, weeks, isPro]
-        );
-        const planId = planResult.rows[0].id;
-
-        for (const week of weeksData) {
-            for (const day of week.days) {
-                for (const task of day.tasks) {
-                    await pool.query(
-                        `INSERT INTO study_plan_tasks
-                            (plan_id, week_index, day_index, subject, task_text, tip_text)
-                         VALUES ($1, $2, $3, $4, $5, $6)`,
-                        [planId, week.weekIndex, day.dayIndex, task.subject, task.task, task.tip]
-                    );
-                }
-            }
-        }
-
-        res.status(201).json({ message: 'Plan created', planId });
-    } catch (error) {
-        console.error('Create study plan error:', error.message);
-        res.status(500).json({ error: 'Error creating plan' });
-    }
-});
-
-// ── Study Plans — get all for student ─────────
-app.get('/api/student/study-plans', authenticateStudent, async (req, res) => {
-    try {
-        const plans = await pool.query(
-            `SELECT sp.id, sp.subjects, sp.weeks, sp.is_pro, sp.created_at,
-                    COUNT(spt.id) FILTER (WHERE spt.is_done) AS done_count,
-                    COUNT(spt.id) AS total_count
-             FROM study_plans sp
-             LEFT JOIN study_plan_tasks spt ON spt.plan_id = sp.id
-             WHERE sp.student_id = $1
-             GROUP BY sp.id
-             ORDER BY sp.created_at DESC`,
-            [req.student.id]
-        );
-        res.json(plans.rows);
-    } catch (error) {
-        console.error('Get study plans error:', error.message);
-        res.status(500).json({ error: 'Error fetching plans' });
-    }
-});
-
-// ── Mark task done/missed ─────────────────────
-app.put('/api/student/study-plans/:planId/tasks/:taskId', authenticateStudent, async (req, res) => {
-    try {
-        const { isDone, missReason } = req.body;
-        const { taskId, planId }     = req.params;
-
-        const planCheck = await pool.query(
-            'SELECT id FROM study_plans WHERE id = $1 AND student_id = $2',
-            [planId, req.student.id]
-        );
-        if (!planCheck.rows[0]) return res.status(404).json({ error: 'Plan not found' });
-
-        await pool.query(
-            `UPDATE study_plan_tasks
-             SET is_done = $1, completed_at = $2
-             WHERE id = $3`,
-            [isDone, isDone ? new Date() : null, taskId]
-        );
-
-        if (isDone) {
-            await pool.query(
-                'UPDATE students SET points_balance = GREATEST(0, points_balance - 1) WHERE id = $1',
-                [req.student.id]
-            );
-            await pool.query(
-                `INSERT INTO points_ledger (student_id, delta, source, note)
-                 VALUES ($1, -1, 'session_tick', 'Session completed')`,
-                [req.student.id]
-            );
-        }
-
-        res.json({ message: 'Task updated' });
-    } catch (error) {
-        console.error('Update task error:', error.message);
-        res.status(500).json({ error: 'Error updating task' });
-    }
-});
-
-// ── Log test mark ─────────────────────────────
-app.post('/api/student/study-plans/:planId/marks', authenticateStudent, async (req, res) => {
-    try {
-        const { score } = req.body;
-        const planId    = req.params.planId;
-
-        const planCheck = await pool.query(
-            'SELECT id FROM study_plans WHERE id = $1 AND student_id = $2',
-            [planId, req.student.id]
-        );
-        if (!planCheck.rows[0]) return res.status(404).json({ error: 'Plan not found' });
-
-        await pool.query(
-            'INSERT INTO marks_history (plan_id, student_id, score) VALUES ($1, $2, $3)',
-            [planId, req.student.id, score]
-        );
-        res.status(201).json({ message: 'Mark saved' });
-    } catch (error) {
-        console.error('Save mark error:', error.message);
-        res.status(500).json({ error: 'Error saving mark' });
-    }
-});
+// ── Study Plans ───────────────────────────────
+app.use('/api/student/study-plans', studyPlanRoutes(pool, authenticateStudent));
 
 // ── Record exam session ───────────────────────
 app.post('/api/student/exam-sessions', authenticateStudent, async (req, res) => {

@@ -1191,6 +1191,8 @@
 
         if (tasksAdded > 0) {
             sd.studyPlans = sd.studyPlans.map(p => p.id === plan.id ? plan : p);
+            // study_plans.js sends this to the server on its next load
+            sd.unsaved = { ...sd.unsaved, [plan.id]: true };
             saveSD(sd);
             impactEl.style.display = 'block';
             impactEl.innerHTML = `<i class="fas fa-calendar-check" style="margin-right:6px;"></i>` +

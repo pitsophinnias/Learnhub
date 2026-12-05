@@ -422,7 +422,7 @@ function buildSubjectPicker(containerId, multi = false) {
 /* ======================================================
    FREE PLAN — create
    ====================================================== */
-function createFreePlan() {
+async function createFreePlan() {
     if (!freeSelectedSub) return;
     const sd = getSD();
     if (sd.freeStudyPlanUsed) {
@@ -430,10 +430,7 @@ function createFreePlan() {
         return;
     }
     const plan = buildPlanObject({ subjects:[freeSelectedSub], weeks:2, isPro:false, aggression:'steady' }, sd);
-    if (!sd.studyPlans) sd.studyPlans = [];
-    sd.studyPlans.push(plan);
-    sd.freeStudyPlanUsed = true;
-    saveSD(sd);
+    if (!await createOnServer(plan)) return;
     openPlanDetail(plan.id);
     switchTab('myPlans');
 }
@@ -1495,7 +1492,7 @@ function updateStep3Preview() {
 /* ======================================================
    GENERATE PRO PLAN
    ====================================================== */
-function generateProPlan() {
+async function generateProPlan() {
     const sd = getSD();
 
     if ((sd.pointsBalance || 0) < 20) {
@@ -1509,9 +1506,6 @@ function generateProPlan() {
     const existing = (sd.studyPlans || []).find(p => p.isPro && p.subjects[0] === intakeNewSubject);
     if (existing) { showToast('You already have a plan for ' + intakeNewSubject + '!', 'info'); return; }
 
-    // Deduct 20 points
-    sd.pointsBalance = (sd.pointsBalance || 0) - 20;
-
     // Build plan
     const plan = buildPlanObject({
         subjects:    [intakeNewSubject],
@@ -1521,12 +1515,8 @@ function generateProPlan() {
         profile:     sd.studentProfile,
     }, sd);
 
-    if (!sd.studyPlans) sd.studyPlans = [];
-    sd.studyPlans.push(plan);
-    saveSD(sd);
-
-    // Update nav
-    document.getElementById('navPoints').textContent = sd.pointsBalance;
+    // The server charges the points
+    if (!await createOnServer(plan)) return;
 
     showToast(`✅ ${intakeNewSubject} study plan generated! –20 pts`, 'success');
 
@@ -1713,7 +1703,108 @@ function changeCalMonth(dir) {
 function savePlan(sd, plan) {
     const i = sd.studyPlans.findIndex(p => String(p.id) === String(plan.id));
     if (i !== -1) sd.studyPlans[i] = plan;
+    ensureUids(plan);
+    sd.unsaved = { ...sd.unsaved, [plan.id]: true };
     saveSD(sd);
+    queuePush(plan);
+}
+
+/* ======================================================
+   SERVER SYNC
+   The database is the record. localStorage is a cache.
+   ====================================================== */
+function ensureUids(plan) {
+    plan.weeksData.forEach(w => w.days.forEach(d => d.tasks.forEach(t => {
+        if (!t.uid) t.uid = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+    })));
+}
+
+async function planApi(method, path, body) {
+    const res = await fetch('/api/student/study-plans' + path, {
+        method,
+        headers: {
+            'Content-Type': 'application/json',
+            'Authorization': 'Bearer ' + localStorage.getItem('studentToken'),
+        },
+        body: body && JSON.stringify(body),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'Request failed (' + res.status + ')');
+    return data;
+}
+
+function setPoints(points) {
+    const sd = getSD();
+    sd.pointsBalance = points;
+    saveSD(sd);
+    document.getElementById('navPoints').textContent = points;
+}
+
+async function createOnServer(plan, imported = false) {
+    ensureUids(plan);
+    try {
+        const data = await planApi('POST', '', { plan, imported });
+        const sd = getSD();
+        sd.studyPlans = [...(sd.studyPlans || []).filter(p => p.id !== plan.id), data.plan];
+        if (!plan.isPro) sd.freeStudyPlanUsed = true;
+        saveSD(sd);
+        plan.serverId = data.plan.serverId;
+        setPoints(data.pointsBalance);
+        return true;
+    } catch (err) {
+        showToast(err.message, 'error');
+        return false;
+    }
+}
+
+// Saves are sent one at a time, in order
+let pushQueue = Promise.resolve();
+function queuePush(plan) {
+    if (!plan.serverId) return pushQueue;
+    const copy = JSON.parse(JSON.stringify(plan));
+    pushQueue = pushQueue.then(async () => {
+        try {
+            const data = await planApi('PUT', '/' + copy.serverId, { plan: copy });
+            const sd = getSD();
+            if (sd.unsaved) delete sd.unsaved[copy.id];
+            saveSD(sd);
+            setPoints(data.pointsBalance);
+        } catch (err) {
+            showToast('Not saved to your account: ' + err.message, 'error');
+        }
+    });
+    return pushQueue;
+}
+
+async function syncPlans() {
+    try {
+        let server = await planApi('GET', '');
+        const local = getSD().studyPlans || [];
+
+        // Send changes made while offline or by Exam Arena
+        const pending = local.filter(p => p.serverId && getSD().unsaved?.[p.id]);
+        for (const plan of pending) { ensureUids(plan); await queuePush(plan); }
+
+        // Upload plans saved in this browser before plans were stored online
+        const rejected = [];
+        for (const plan of local.filter(p => !p.serverId)) {
+            if (server.plans.some(p => p.id === plan.id)) continue;
+            if (!await createOnServer(plan, true)) rejected.push(plan);
+        }
+
+        server = await planApi('GET', '');
+        const sd = getSD();
+        if (rejected.length) sd.unsyncedPlans = [...(sd.unsyncedPlans || []), ...rejected];
+        // Keep the local copy of anything that still has unsaved changes
+        sd.studyPlans = server.plans.map(p =>
+            (sd.unsaved?.[p.id] && local.find(l => l.id === p.id && l.serverId)) || p);
+        sd.freeStudyPlanUsed = server.plans.some(p => !p.isPro);
+        sd.coreBundleActive  = server.coreBundleActive;
+        sd.pointsBalance     = server.pointsBalance;
+        saveSD(sd);
+    } catch (err) {
+        showToast('Could not load your saved plans: ' + err.message, 'error');
+    }
 }
 
 function shuffleArr(arr) {
@@ -1753,15 +1844,7 @@ function closeNoPointsModal(e) {
 }
 
 function activateBundleFromModal() {
-    const sd = getSD();
-    sd.coreBundleActive      = true;
-    sd.coreBundleActivatedAt = new Date().toISOString();
-    sd.pointsBalance         = (sd.pointsBalance || 0) + 100;
-    saveSD(sd);
-    session.coreBundleActive = true;
-    localStorage.setItem('studentSession', JSON.stringify(session));
-    document.getElementById('bundleModal').classList.remove('open');
-    window.location.reload();
+    window.location.href = 'payment_portal.html';
 }
 
 /* ======================================================
@@ -1839,7 +1922,7 @@ const QUESTION_BANK = [
    INIT
    ====================================================== */
 initNav();
-renderMyPlans();
+const plansLoaded = syncPlans().then(() => { initNav(); renderMyPlans(); });
 
 // ── Auto-navigate to New Plan if arriving from Exam Arena ──────
 (function() {
