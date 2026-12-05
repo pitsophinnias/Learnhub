@@ -43,6 +43,7 @@ const DIFF_LABEL = {
 // ── Internal: POST to HF router (chat completions) ────────────────
 function callHF(messages) {
     return new Promise((resolve, reject) => {
+        if (!HF_TOKEN) return reject(new Error('HF_TOKEN is not set'));
         const body = JSON.stringify({
             model:       HF_MODEL,
             messages:    messages,

@@ -205,7 +205,7 @@ module.exports = function makePaymentRouter(pool, authenticateStudent, authentic
       const { secret, from, body, sentAt } = req.body;
 
       // Validate webhook secret
-      if (secret !== WEBHOOK_SECRET) {
+      if (!WEBHOOK_SECRET || secret !== WEBHOOK_SECRET) {
         console.warn('[SMS Webhook] Invalid secret received');
         return res.status(403).json({ error: 'Forbidden' });
       }

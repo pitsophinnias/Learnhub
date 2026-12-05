@@ -1,46 +1,29 @@
-# Node.js build and dependency files
-node_modules/
-dist/
-build/
-
-# Environment variables
+# Secrets
 .env
+.env.*
+!.env.example
 
-# Log files
+# Dependencies and logs
+node_modules/
 *.log
 
-# Runtime data
-*.pid
-*.seed
-*.pid.lock
-
-# OS or IDE generated files
-.DS_Store
-*.swp
-*.swo
-*.sublime-project
-*.sublime-workspace
-.vscode/
-.idea/
-
-# Database dumps or backups (if any)
-*.sql.backup
+# User data and database dumps
+uploads/
+backup.sql
 *.dump
 
-# Miscellaneous
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
+# Local documents, datasets and snapshots
+*.docx
+~$*
+tree.txt
+output/
+dataset/
+igcse-past-papers/
 
-# Ignore macOS Finder hidden files
-._*
-
-# Ignore Windows thumbnail cache
+# Editor / OS / Python
+.vscode/
+.idea/
+.DS_Store
 Thumbs.db
-
-# Ignore virtual environments (if used)
+__pycache__/
 venv/
-env/
-
-# Ignore any local configuration files (if applicable)
-config.local.js
