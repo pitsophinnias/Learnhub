@@ -1025,12 +1025,35 @@ app.delete('/api/admin/subjects/:subjectId/assignments', authenticateToken, asyn
 // BOOKING ENDPOINTS
 // ==============================================
 
+// The student's id if a valid student login came with the request. Anyone else,
+// including an expired login, books as a visitor.
+function optionalStudentId(req) {
+    try {
+        const decoded = jwt.verify(req.headers['authorization']?.split(' ')[1], JWT_SECRET);
+        return decoded.role === 'student' ? decoded.id : null;
+    } catch (_) {
+        return null;
+    }
+}
+
 app.post('/api/bookings', async (req, res) => {
     try {
         const { tutorId, subject, userNumber, schedule, level } = req.body;
+        const phone = String(userNumber || '').replace(/[\s-]/g, '');
+        if (!/^\+?\d{8,15}$/.test(phone)) {
+            return res.status(400).json({ error: 'Please enter a valid phone number' });
+        }
+        if (!(new Date(schedule) > new Date())) {
+            return res.status(400).json({ error: 'Please choose a date and time in the future' });
+        }
+        if (!Number.isInteger(Number(tutorId)) || typeof subject !== 'string' ||
+            !subject.trim() || subject.length > 50) {
+            return res.status(400).json({ error: 'Please select a tutor and subject' });
+        }
         const result = await pool.query(
-            'INSERT INTO bookings (tutor_id, subject, user_number, schedule, tutor_level) VALUES ($1, $2, $3, $4, $5) RETURNING *',
-            [tutorId, subject, userNumber, schedule, level || 'high']
+            `INSERT INTO bookings (tutor_id, subject, user_number, schedule, tutor_level, student_id)
+             VALUES ($1, $2, $3, $4, $5, (SELECT id FROM students WHERE id = $6)) RETURNING *`,
+            [tutorId, subject, phone, schedule, level || 'high', optionalStudentId(req)]
         );
         broadcastNotification('booking');
         res.status(200).json({ message: 'Booking created successfully', data: result.rows[0] });
@@ -1040,10 +1063,29 @@ app.post('/api/bookings', async (req, res) => {
     }
 });
 
+app.get('/api/student/bookings', authenticateStudent, async (req, res) => {
+    try {
+        const result = await pool.query(
+            `SELECT b.id, b.subject, b.schedule, t.name AS tutor_name
+             FROM bookings b LEFT JOIN tutors t ON t.id = b.tutor_id
+             WHERE b.student_id = $1 ORDER BY b.schedule DESC LIMIT 20`,
+            [req.student.id]
+        );
+        res.json(result.rows);
+    } catch (error) {
+        console.error('Error fetching student bookings:', error.message);
+        res.status(500).json({ error: 'Error fetching bookings' });
+    }
+});
+
 app.get('/api/bookings', authenticateToken, async (req, res) => {
     try {
         const result = await pool.query(
-            'SELECT b.*, t.name AS tutor_name FROM bookings b LEFT JOIN tutors t ON b.tutor_id = t.id ORDER BY b.created_at DESC'
+            `SELECT b.*, t.name AS tutor_name, s.full_name AS student_name
+             FROM bookings b
+             LEFT JOIN tutors t ON b.tutor_id = t.id
+             LEFT JOIN students s ON s.id = b.student_id
+             ORDER BY b.created_at DESC`
         );
         res.status(200).json(result.rows || []);
     } catch (error) {
@@ -1056,9 +1098,10 @@ app.get('/api/admin/bookings/:level', authenticateToken, async (req, res) => {
     try {
         const { level } = req.params;
         const result = await pool.query(
-            `SELECT b.*, t.name AS tutor_name
+            `SELECT b.*, t.name AS tutor_name, s.full_name AS student_name
              FROM bookings b
              LEFT JOIN tutors t ON b.tutor_id = t.id
+             LEFT JOIN students s ON s.id = b.student_id
              WHERE b.tutor_level = $1
              ORDER BY b.created_at DESC`,
             [level]
@@ -1181,10 +1224,10 @@ app.post('/api/admin/archive-old-bookings', authenticateToken, async (req, res) 
             for (const booking of oldBookings.rows) {
                 await client.query(
                     `INSERT INTO bookings_archive
-                     (tutor_id, subject, user_number, schedule, created_at, original_id)
-                     VALUES ($1, $2, $3, $4, $5, $6)`,
+                     (tutor_id, subject, user_number, schedule, created_at, original_id, student_id)
+                     VALUES ($1, $2, $3, $4, $5, $6, $7)`,
                     [booking.tutor_id, booking.subject, booking.user_number,
-                     booking.schedule, booking.created_at, booking.id]
+                     booking.schedule, booking.created_at, booking.id, booking.student_id]
                 );
                 await client.query('DELETE FROM bookings WHERE id = $1', [booking.id]);
             }
@@ -1262,11 +1305,11 @@ app.post('/api/admin/restore-archived-booking/:id', authenticateToken, async (re
 
             const booking = archivedBooking.rows[0];
             const restored = await client.query(
-                `INSERT INTO bookings (tutor_id, subject, user_number, schedule, created_at, tutor_level)
-                 VALUES ($1, $2, $3, $4, $5, $6)
+                `INSERT INTO bookings (tutor_id, subject, user_number, schedule, created_at, tutor_level, student_id)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7)
                  RETURNING *`,
                 [booking.tutor_id, booking.subject, booking.user_number,
-                 booking.schedule, booking.created_at, booking.tutor_level || 'high']
+                 booking.schedule, booking.created_at, booking.tutor_level || 'high', booking.student_id]
             );
 
             await client.query('DELETE FROM bookings_archive WHERE id = $1', [id]);

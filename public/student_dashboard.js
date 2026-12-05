@@ -554,3 +554,27 @@ document.head.appendChild(toastStyle);
 
 /* ---------- Init ---------- */
 init();
+
+/* ---------- My Bookings ---------- */
+(async function loadMyBookings() {
+    const list = document.getElementById('myBookings');
+    if (!list) return;
+    const show = lines => list.replaceChildren(...lines.map(line => {
+        const li = document.createElement('li');
+        li.textContent = line;
+        li.style.padding = '6px 0';
+        return li;
+    }));
+    try {
+        const res = await fetch('/api/student/bookings', {
+            headers: { 'Authorization': 'Bearer ' + localStorage.getItem('studentToken') },
+        });
+        if (!res.ok) throw new Error(res.status);
+        const rows = await res.json();
+        show(rows.length
+            ? rows.map(b => `${b.subject} with ${b.tutor_name || 'a tutor'}, ${new Date(b.schedule).toLocaleString()}`)
+            : ['No bookings yet. Book a tutor from the home page while logged in.']);
+    } catch (_) {
+        show(['Could not load your bookings.']);
+    }
+})();

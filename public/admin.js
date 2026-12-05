@@ -135,9 +135,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 const row = document.createElement('tr');
                 row.innerHTML = `
                     <td>${booking.id}</td>
-                    <td>${booking.tutor_name || 'Unknown'}</td>
-                    <td>${booking.subject}</td>
-                    <td>${booking.user_number}</td>
+                    <td>${escapeText(booking.tutor_name || 'Unknown')}</td>
+                    <td>${escapeText(booking.subject)}</td>
+                    <td>${escapeText(booking.user_number)}<br><small>${escapeText(booking.student_name || 'Visitor')}</small></td>
                     <td>${new Date(booking.schedule).toLocaleString()}</td>
                     <td>${new Date(booking.created_at).toLocaleString()}</td>
                     <td>
@@ -466,3 +466,8 @@ document.addEventListener('DOMContentLoaded', () => {
         window.history.replaceState({}, document.title, window.location.pathname);
     }
 });
+
+// Visitor-typed text must never be treated as HTML
+function escapeText(value) {
+    return String(value ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+}

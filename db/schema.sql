@@ -18,6 +18,7 @@
 --        core_bundle_status.expires_at, payment_method, amount_paid
 --   4. 002_solution_requests.sql
 --   5. migration_solution_chats.sql
+--   6. db/002_booking_student.sql and db/003_questions.sql
 -- ============================================================
 
 BEGIN;
