@@ -46,6 +46,34 @@
     </section>
 
 
+    <!-- ======== STUDENT LEADERBOARD ======== -->
+    <section id="student-leaderboard" class="leaderboard-home-section">
+        <div class="container">
+            <div class="lb-home-header">
+                <div>
+                    <h2><i class="fas fa-trophy"></i> Student Leaderboard</h2>
+                    <p>Top students competing in the Exam Arena across all 5 core subjects</p>
+                </div>
+                <div class="lb-home-tabs" id="lbHomeTabs">
+                    <button class="lb-home-tab active" data-filter="all"         onclick="switchHomeLbTab(this,'all')">Overall</button>
+                    <button class="lb-home-tab"        data-filter="Mathematics" onclick="switchHomeLbTab(this,'Mathematics')">Maths</button>
+                    <button class="lb-home-tab"        data-filter="Physics"     onclick="switchHomeLbTab(this,'Physics')">Physics</button>
+                    <button class="lb-home-tab"        data-filter="Chemistry"   onclick="switchHomeLbTab(this,'Chemistry')">Chemistry</button>
+                    <button class="lb-home-tab"        data-filter="Biology"     onclick="switchHomeLbTab(this,'Biology')">Biology</button>
+                    <button class="lb-home-tab"        data-filter="ICT"         onclick="switchHomeLbTab(this,'ICT')">ICT</button>
+                </div>
+            </div>
+            <div class="lb-home-grid" id="lbHomeGrid">
+                <div class="lb-home-loading"><i class="fas fa-spinner fa-spin"></i> Loading leaderboard…</div>
+            </div>
+            <div style="text-align:center; margin-top:20px;">
+                <a href="student_login.html" class="btn" style="background:linear-gradient(135deg,#7C3AED,#5B21B6); display:inline-flex; align-items:center; gap:8px;">
+                    <i class="fas fa-bolt"></i> Join the Arena
+                </a>
+            </div>
+        </div>
+    </section>
+
     <section id="hero">
         <div class="container">
             <h2>Find the perfect tutor for your needs</h2>
@@ -81,6 +109,7 @@
         </div>
     </div>
 </section>
+
 <!--
 <section id="calendar" class="calendar-section">
     <div class="container">
@@ -138,13 +167,12 @@
             <div class="exam-subjects">
                 <h4>Upcoming Payment Deadlines</h4>
                 <ul id="deadline-list">
-                    <!-- Deadlines will be populated by JavaScript -->
                 </ul>
             </div>
         </div>
     </div>
-</section> 
-	-->
+</section>
+-->
 
     <!-- Reviews Section -->
 <section id="reviews" class="reviews-section">
@@ -204,8 +232,11 @@
         </div>
     </section>
 
-    <section class="admin-login-section container">
-        <a href="admin_login.html" class="btn admin-login-btn" title="Admin Login">
+    <section class="admin-login-section container" style="display:flex; gap:10px; justify-content:flex-end; align-items:center;">
+        <a href="student_login.html" class="btn admin-login-btn" title="Student Portal" style="background:#0EA5E9; display:inline-flex; align-items:center; gap:6px; padding:7px 14px; font-size:0.82rem; border-radius:6px;">
+            <i class="fas fa-user-graduate"></i> Student Portal
+        </a>
+        <a href="admin_login.html" class="btn admin-login-btn" title="Tutor Login">
             <i class="fas fa-user-shield"></i>
         </a>
     </section>
@@ -230,5 +261,102 @@
     </div>
 
     <script src="script.js"></script>
+
+    <!-- Homepage Leaderboard Script -->
+    <script>
+    (function() {
+        var currentFilter = 'all';
+
+        function switchHomeLbTab(btn, filter) {
+            document.querySelectorAll('.lb-home-tab').forEach(function(t) { t.classList.remove('active'); });
+            btn.classList.add('active');
+            currentFilter = filter;
+            renderHomeLb(filter);
+        }
+        window.switchHomeLbTab = switchHomeLbTab;
+
+        async function renderHomeLb(filter) {
+            var grid = document.getElementById('lbHomeGrid');
+            if (!grid) return;
+
+            grid.innerHTML = '<div class="lb-home-loading"><i class="fas fa-spinner fa-spin"></i> Loading leaderboard…</div>';
+
+            var entries = [];
+
+            // Try live API
+            try {
+                var res = await fetch('/api/student/leaderboard');
+                if (res.ok) {
+                    var data = await res.json();
+                    entries = data.map(function(r) {
+                        return {
+                            name:    r.full_name,
+                            avatar:  r.avatar_initials || r.username.slice(0,2).toUpperCase(),
+                            score:   r.total_score,
+                            games:   r.games_played,
+                            subject: r.last_subject || 'Various',
+                        };
+                    });
+                }
+            } catch(e) {
+                // API not reachable — try localStorage
+                var registered = JSON.parse(localStorage.getItem('registeredStudents') || '[]');
+                var demos = [
+                    { id:1, username:'student1',       fullName:'Mpho Mokoena',  avatar:'MP' },
+                    { id:2, username:'grade11learner', fullName:'Lerato Sithole',avatar:'LS' },
+                ];
+                var all = demos.concat(registered);
+                all.forEach(function(s) {
+                    var d = JSON.parse(localStorage.getItem('student_data_' + s.id) || '{}');
+                    if ((d.totalGamesPlayed || 0) > 0) {
+                        entries.push({
+                            name:    s.fullName || s.full_name || s.username,
+                            avatar:  s.avatar || (s.fullName || '??').slice(0,2).toUpperCase(),
+                            score:   d.totalScore || 0,
+                            games:   d.totalGamesPlayed || 0,
+                            subject: d.lastSubject || 'Various',
+                        });
+                    }
+                });
+            }
+
+            // Filter by subject
+            if (filter && filter !== 'all') {
+                entries = entries.filter(function(e) { return e.subject === filter; });
+            }
+
+            entries.sort(function(a,b) { return b.score - a.score; });
+            entries = entries.slice(0, 10);
+
+            if (entries.length === 0) {
+                grid.innerHTML = '<div class="lb-home-empty"><i class="fas fa-gamepad"></i><p>No games played yet. Be the first to compete!</p></div>';
+                return;
+            }
+
+            var rankEmoji = ['\uD83E\uDD47','\uD83E\uDD48','\uD83E\uDD49'];
+            grid.innerHTML = entries.map(function(e, i) {
+                var rankClass = i === 0 ? 'rank-1' : i === 1 ? 'rank-2' : i === 2 ? 'rank-3' : '';
+                var rankDisplay = i < 3 ? rankEmoji[i] : '#' + (i+1);
+                return '<div class="lb-home-card ' + rankClass + '">' +
+                    '<div class="lb-home-rank">' + rankDisplay + '</div>' +
+                    '<div class="lb-home-avatar">' + (e.avatar || '??') + '</div>' +
+                    '<div class="lb-home-info">' +
+                        '<div class="lb-home-name">' + e.name + '</div>' +
+                        '<div class="lb-home-sub">' + e.subject + ' · ' + e.games + ' game' + (e.games !== 1 ? 's' : '') + '</div>' +
+                    '</div>' +
+                    '<div class="lb-home-score">' + e.score + '<small>pts</small></div>' +
+                '</div>';
+            }).join('');
+        }
+
+        // Load on page ready
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', function() { renderHomeLb('all'); });
+        } else {
+            renderHomeLb('all');
+        }
+    })();
+    </script>
+
 </body>
 </html>

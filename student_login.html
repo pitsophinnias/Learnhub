@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Student Login – LearnHub</title>
+    <link rel="stylesheet" href="styles.css">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800&family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet">
+    
+</head>
+<body>
+
+    <!-- Minimal header bar -->
+    <header style="padding: 14px 0; background: #0F172A;">
+        <div class="container" style="display:flex; align-items:center; justify-content:space-between;">
+            <a href="index.html" style="color:white; text-decoration:none; font-family:'Poppins',sans-serif; font-weight:700; font-size:1.2rem; display:flex; align-items:center; gap:8px;">
+                <i class="fas fa-graduation-cap" style="color:#0EA5E9;"></i> LearnHub
+            </a>
+            <a href="index.html" style="color:#94A3B8; font-size:0.85rem; text-decoration:none; display:flex; align-items:center; gap:6px;">
+                <i class="fas fa-arrow-left"></i> Back to Home
+            </a>
+        </div>
+    </header>
+
+    <div class="login-page-wrapper">
+        <div class="login-card">
+
+            <!-- Brand -->
+            <div class="login-brand">
+                <div class="brand-icon">
+                    <i class="fas fa-user-graduate"></i>
+                </div>
+                <h1>Student Portal</h1>
+                <p>Welcome back, future <span>LGCSE champion</span> 🎓</p>
+            </div>
+
+            <!-- Error message -->
+            <div class="login-error" id="loginError">
+                <i class="fas fa-exclamation-circle"></i>
+                <span id="loginErrorText">Invalid username or password.</span>
+            </div>
+
+            <!-- Login form -->
+            <form id="studentLoginForm" autocomplete="off">
+                <div class="login-form-group">
+                    <label for="studentUsername">Username</label>
+                    <div class="input-wrapper">
+                        <i class="fas fa-user"></i>
+                        <input
+                            type="text"
+                            id="studentUsername"
+                            placeholder="Enter your username"
+                            required
+                            autocomplete="username"
+                        >
+                    </div>
+                </div>
+
+                <div class="login-form-group">
+                    <label for="studentPassword">Password</label>
+                    <div class="input-wrapper">
+                        <i class="fas fa-lock"></i>
+                        <input
+                            type="password"
+                            id="studentPassword"
+                            placeholder="Enter your password"
+                            required
+                            autocomplete="current-password"
+                        >
+                        <span class="toggle-password" id="togglePwd" title="Show/hide password">
+                            <i class="fas fa-eye"></i>
+                        </span>
+                    </div>
+                </div>
+
+                <button type="submit" class="btn-login" id="loginBtn">
+                    <i class="fas fa-sign-in-alt"></i> Sign In
+                </button>
+
+                 <!-- Back link -->
+                <div class="back-link">
+                    No account yet? <a href="student_register.html">Register here →</a>
+                </div>
+
+            </form>
+
+
+            <!-- Exam badges -->
+            <div class="exam-tagline">
+                Designed for
+                <div class="badges">
+                    <span class="badge">LGCSE 2026</span>
+                    <span class="badge">IGCSE Prep</span>
+                    <span class="badge">Grade 11 Lesotho</span>
+                </div>
+            </div>
+
+           
+
+            <!-- Demo hint -->
+            <div class="demo-hint">
+                <strong><i class="fas fa-info-circle"></i> Demo Accounts — click to fill</strong>
+                <div class="demo-accounts">
+                    <button class="demo-account-btn" onclick="fillDemo('student1','pass123')">
+                        <i class="fas fa-user-circle"></i> student1 / pass123
+                    </button>
+                    <button class="demo-account-btn" onclick="fillDemo('grade11learner','exam2026')">
+                        <i class="fas fa-user-circle"></i> grade11learner / exam2026
+                    </button>
+                </div>
+            </div>
+
+            
+        </div>
+    </div>
+
+    <script src="student_login.js"></script>
+</body>
+</html>

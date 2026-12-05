@@ -1,0 +1,369 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Resources Store - LearnHub</title>
+    <link rel="stylesheet" href="styles.css">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800&family=Poppins:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    
+</head>
+<body>
+
+    <!-- NAV -->
+    <nav class="dash-nav">
+        <div class="nav-inner">
+            <a href="student_dashboard.html" class="nav-brand">
+                <div class="brand-dot" style="background:linear-gradient(135deg,#B45309,#F59E0B);">
+                    <i class="fas fa-book-open"></i>
+                </div>
+                <span>Resources Store</span>
+            </a>
+            <div class="nav-right">
+                <div class="points-badge">
+                    <i class="fas fa-star"></i>
+                    <span id="navPoints">0</span> pts
+                </div>
+                <div class="nav-wallet-badge" id="navWalletBadge">
+                    <i class="fas fa-coins" style="font-size:0.75rem;"></i>
+                    M<span id="navWalletAmt">0.00</span>
+                </div>
+                <div class="nav-avatar" id="navAvatar">?</div>
+                <a href="student_dashboard.html" class="nav-logout">
+                    <i class="fas fa-arrow-left"></i> Dashboard
+                </a>
+            </div>
+        </div>
+    </nav>
+
+    <!-- HERO -->
+    <div class="store-hero">
+        <div class="store-hero-inner">
+            <div>
+                <h1><i class="fas fa-book-open"></i> Resources Store</h1>
+                <p>Past papers, video solutions, worksheets, marking schemes and summary notes for LGCSE and IGCSE</p>
+            </div>
+            <div class="store-hero-balance" id="balancePanel">
+                <div class="balance-item">
+                    <i class="fas fa-star" style="color:#FCD34D;"></i>
+                    <div>
+                        <span class="balance-val" id="balancePoints">0</span>
+                        <span class="balance-lbl">Points</span>
+                    </div>
+                </div>
+                <div class="balance-divider"></div>
+                <div class="balance-item">
+                    <i class="fas fa-coins" style="color:#FCD34D;"></i>
+                    <div>
+                        <span class="balance-val" id="balanceCash">M0.00</span>
+                        <span class="balance-lbl">Wallet</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- BUNDLE BANNER -->
+    <div class="store-bundle-banner" id="storeBundleBanner">
+        <div class="sbb-left">
+            <div class="sbb-icon"><i class="fas fa-rocket"></i></div>
+            <div class="sbb-text">
+                <h3>Activate Core Bundle to access the store</h3>
+                <p>Bundle includes the Starter Pack plus unlocks purchasing with your wallet</p>
+            </div>
+        </div>
+        <a href="payment_portal.html" class="btn-unlock">
+            <i class="fas fa-lock-open"></i> Activate - M50
+        </a>
+    </div>
+
+    <!-- STARTER PACK BANNER -->
+    <div class="starter-pack-banner" id="starterPackBanner">
+        <div class="spb-icon"><i class="fas fa-gift"></i></div>
+        <div class="spb-text">
+            <h3>Your Starter Pack is included!</h3>
+            <p>These resources are yours free with the Core Bundle.</p>
+        </div>
+    </div>
+
+    <!-- STORE TABS -->
+    <div class="store-tabs-bar">
+        <div class="store-tabs-inner">
+            <button class="store-tab active" data-tab="browse" onclick="switchStoreTab('browse', this)">
+                <i class="fas fa-border-all"></i> Browse Store
+            </button>
+            <button class="store-tab" data-tab="request" onclick="switchStoreTab('request', this)">
+                <i class="fas fa-paper-plane"></i> Request a Solution
+            </button>
+            <button class="store-tab" data-tab="my-requests" onclick="switchStoreTab('my-requests', this)">
+                <i class="fas fa-inbox"></i> My Requests
+                <span class="notif-dot" id="requestsNotifDot"></span>
+            </button>
+        </div>
+    </div>
+
+    <!-- TAB: BROWSE -->
+    <div class="tab-panel active" id="panelBrowse">
+        <div class="store-filters-wrap">
+            <div class="store-filters-inner">
+                <div class="filter-tabs">
+                    <button class="filter-tab active" data-type="all" onclick="filterType(this,'all')"><i class="fas fa-border-all"></i> All</button>
+                    <button class="filter-tab" data-type="past-paper" onclick="filterType(this,'past-paper')"><i class="fas fa-file-alt"></i> Past Papers</button>
+                    <button class="filter-tab" data-type="video" onclick="filterType(this,'video')"><i class="fas fa-play-circle"></i> Video Solutions</button>
+                    <button class="filter-tab" data-type="worksheet" onclick="filterType(this,'worksheet')"><i class="fas fa-pencil-alt"></i> Worksheets</button>
+                    <button class="filter-tab" data-type="marking-scheme" onclick="filterType(this,'marking-scheme')"><i class="fas fa-check-double"></i> Marking Schemes</button>
+                    <button class="filter-tab" data-type="notes" onclick="filterType(this,'notes')"><i class="fas fa-sticky-note"></i> Summary Notes</button>
+                </div>
+                <div class="subject-filter-row">
+                    <span class="sf-label">Subject:</span>
+                    <select class="subject-filter-select" id="subjectFilter" onchange="filterSubject()">
+                        <option value="all">All Subjects</option>
+                        <option>Mathematics</option>
+                        <option>Physics</option>
+                        <option>Chemistry</option>
+                        <option>Biology</option>
+                        <option>English</option>
+                        <option>Accounting</option>
+                        <option>Geography</option>
+                        <option>ICT</option>
+                    </select>
+                    <div class="store-search-wrap">
+                        <i class="fas fa-search"></i>
+                        <input type="text" id="storeSearch" placeholder="Search resources..." oninput="filterSearch()" class="store-search-input">
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div class="store-main">
+            <div class="resources-grid" id="resourcesGrid"></div>
+            <div class="no-results" id="noResults" style="display:none;">
+                <i class="fas fa-search"></i>
+                <p>No resources match your filters.</p>
+                <button onclick="resetFilters()">Clear Filters</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- TAB: REQUEST A SOLUTION -->
+    <div class="tab-panel" id="panelRequest">
+        <div class="request-form-wrap">
+            <h2><i class="fas fa-paper-plane" style="color:#7C3AED;"></i> Request a Custom Solution</h2>
+            <p style="color:#64748B;font-size:0.875rem;font-weight:600;margin-bottom:24px;">
+                Can't find what you need? Request a specific past paper, answer sheet, or video walkthrough. Our tutors will prepare it for you.
+            </p>
+
+            <div class="form-group">
+                <label>What type of solution do you need?</label>
+                <div class="price-cards">
+                    <div class="price-card" data-type="question-paper" onclick="selectRequestType(this)">
+                        <div class="pc-type">Question Paper</div>
+                        <div class="pc-price">M5</div>
+                        <div class="pc-desc">A specific exam paper</div>
+                    </div>
+                    <div class="price-card" data-type="answer-sheet" onclick="selectRequestType(this)">
+                        <div class="pc-type">Answer Sheet</div>
+                        <div class="pc-price">M10</div>
+                        <div class="pc-desc">Answers with explanations</div>
+                    </div>
+                    <div class="price-card" data-type="video-solution" onclick="selectRequestType(this)">
+                        <div class="pc-type">Video Solution</div>
+                        <div class="pc-price">M15</div>
+                        <div class="pc-desc">Step-by-step walkthrough</div>
+                    </div>
+                    <div class="price-card" data-type="custom" onclick="selectRequestType(this)">
+                        <div class="pc-type">Multiple Questions</div>
+                        <div class="pc-price">Variable</div>
+                        <div class="pc-desc">Upload your questions</div>
+                    </div>
+                </div>
+                <div class="price-variable-note" id="variablePriceNote">
+                    <i class="fas fa-info-circle"></i>
+                    <strong>Pricing for multiple questions:</strong> The tutor will evaluate your uploaded questions and confirm the price. Our system estimates <strong id="estimatedPrice">M10</strong> based on the number of questions.
+                </div>
+            </div>
+
+            <div class="form-group">
+                <label for="reqSubject">Subject</label>
+                <select id="reqSubject">
+                    <option value="">Select subject...</option>
+                    <option>Mathematics</option>
+                    <option>Physics</option>
+                    <option>Chemistry</option>
+                    <option>Biology</option>
+                    <option>English</option>
+                    <option>Accounting</option>
+                    <option>Geography</option>
+                    <option>ICT</option>
+                </select>
+            </div>
+
+            <div class="form-group">
+                <label for="reqDescription">Describe what you need</label>
+                <textarea id="reqDescription" placeholder="e.g. LGCSE Mathematics 2019 Paper 1 Section B, or the quadratic formula questions from my test..."></textarea>
+            </div>
+
+            <div class="form-group">
+                <label>Upload images of the questions (optional)</label>
+                <div class="upload-area" onclick="document.getElementById('reqImages').click()">
+                    <i class="fas fa-camera"></i>
+                    <p>Tap to upload photos of your questions</p>
+                    <p style="font-size:0.72rem;margin-top:4px;">Max 5 images · JPG, PNG, PDF · 10MB each</p>
+                </div>
+                <input type="file" id="reqImages" multiple accept="image/*,.pdf" style="display:none" onchange="previewImages(this)">
+                <div class="upload-preview" id="uploadPreview"></div>
+            </div>
+
+            <div class="req-error-box" id="reqError"></div>
+
+            <button class="btn-submit-req" id="submitReqBtn" onclick="submitRequest()">
+                <i class="fas fa-paper-plane"></i> Submit Request
+            </button>
+
+            <p style="text-align:center;font-size:0.78rem;color:#94A3B8;font-weight:600;margin-top:12px;">
+                You won't be charged until the solution is ready and you choose to access it.
+            </p>
+        </div>
+    </div>
+
+    <!-- TAB: MY REQUESTS -->
+    <div class="tab-panel" id="panelMyRequests">
+        <div class="my-requests-wrap">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:20px;flex-wrap:wrap;gap:10px;">
+                <h2 style="font-family:'Poppins',sans-serif;font-weight:800;font-size:1.1rem;margin:0;color:#0F172A;">
+                    <i class="fas fa-inbox" style="color:#7C3AED;"></i> My Requests
+                </h2>
+                <button style="background:none;border:1.5px solid #E2E8F0;border-radius:8px;padding:7px 14px;font-weight:700;font-size:0.82rem;cursor:pointer;color:#64748B;" onclick="loadMyRequests()">
+                    <i class="fas fa-sync-alt"></i> Refresh
+                </button>
+            </div>
+            <div id="myRequestsList">
+                <div style="text-align:center;padding:48px;color:#94A3B8;">
+                    <i class="fas fa-spinner fa-spin" style="font-size:1.5rem;display:block;margin-bottom:10px;"></i>
+                    <p style="font-weight:600;">Loading your requests...</p>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- PURCHASE MODAL -->
+    <div class="modal-overlay" id="purchaseModal" onclick="closePurchaseModal(event)">
+        <div class="modal-box">
+            <h2 id="pmTitle" style="font-family:'Poppins',sans-serif;font-weight:800;font-size:1.1rem;margin-bottom:6px;">Purchase Resource</h2>
+            <p id="pmDesc" style="color:#64748B;font-size:0.875rem;font-weight:600;margin-bottom:16px;"></p>
+            <div class="pm-wallet-balance">
+                <i class="fas fa-wallet"></i>
+                <span>Wallet balance: <strong id="pmWalletAmt">M0.00</strong></span>
+            </div>
+            <div class="pm-insufficient" id="pmInsufficient" style="display:none;">
+                <i class="fas fa-exclamation-triangle"></i>
+                <span id="pmInsufficientText"></span>
+            </div>
+            <div id="pmPaySection">
+                <button class="pm-pay-btn cash-pay" onclick="purchaseWith('cash')">
+                    <i class="fas fa-coins"></i> Pay with Wallet <strong id="pmCashPrice">M0</strong>
+                </button>
+            </div>
+            <div id="pmTopupSection" style="display:none;margin-top:12px;">
+                <a href="payment_portal.html?mode=topup" class="topup-btn-link">
+                    <i class="fas fa-plus"></i> Top Up Wallet
+                </a>
+                <p id="pmTopupNote" style="font-size:0.78rem;color:#64748B;font-weight:600;margin-top:8px;text-align:center;"></p>
+            </div>
+            <button class="btn-modal-secondary" style="width:100%;margin-top:12px;" onclick="closePurchaseModal()">Cancel</button>
+        </div>
+    </div>
+
+    <!-- BUNDLE MODAL -->
+    <div class="modal-overlay" id="bundleModal" onclick="closeBundleModal(event)">
+        <div class="modal-box">
+            <div class="modal-icon" style="background:#FEF3C7;color:#D97706;"><i class="fas fa-rocket"></i></div>
+            <h2>Activate Core Bundle</h2>
+            <p>Unlock the Resources Store, Pro Study Plans, unlimited Exam Arena, and 100 points!</p>
+            <ul class="bundle-perks">
+                <li><i class="fas fa-check-circle"></i> Free Starter Pack (past papers and notes)</li>
+                <li><i class="fas fa-check-circle"></i> Buy resources with your wallet balance</li>
+                <li><i class="fas fa-check-circle"></i> Request custom solutions from tutors</li>
+                <li><i class="fas fa-check-circle"></i> Pro Study Plans</li>
+                <li><i class="fas fa-check-circle"></i> +100 LearnHub Points</li>
+            </ul>
+            <div class="modal-actions">
+                <a href="payment_portal.html" class="btn-modal-primary" style="text-decoration:none;display:flex;align-items:center;justify-content:center;gap:8px;">
+                    <i class="fas fa-lock-open"></i> Activate - M50
+                </a>
+                <button class="btn-modal-secondary" onclick="closeBundleModal()">Maybe Later</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- SUCCESS TOAST -->
+    <div class="purchase-success" id="purchaseSuccess">
+        <i class="fas fa-check-circle"></i>
+        <span id="purchaseSuccessText">Resource unlocked!</span>
+    </div>
+
+    <!-- SOLUTION PREVIEW MODAL -->
+    <div class="sol-preview-overlay" id="solutionPreviewModal" onclick="if(event.target===this)closeSolutionModal()">
+        <div class="sol-preview-box">
+            <div class="sol-preview-header">
+                <h3><i class="fas fa-folder-open" style="color:#7C3AED;margin-right:8px;"></i>Solution Preview</h3>
+                <div class="sol-preview-actions">
+                    <a id="solutionDownloadLink" href="#" download class="sol-preview-dl" target="_blank">
+                        <i class="fas fa-download"></i> Download
+                    </a>
+                    <button class="sol-preview-close" onclick="closeSolutionModal()" title="Close">
+                        <i class="fas fa-times"></i>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Two-pane layout: file viewer left, chat right -->
+            <div class="sol-preview-panes">
+
+                <!-- FILE VIEWER -->
+                <div class="sol-preview-body">
+                    <div class="sol-preview-spinner" id="solutionPreviewSpinner">
+                        <i class="fas fa-spinner fa-spin"></i>
+                        <span>Loading your solution&hellip;</span>
+                    </div>
+                    <div class="sol-preview-error" id="solutionPreviewError">
+                        <i class="fas fa-exclamation-triangle"></i>
+                        <span>Could not preview this file.<br>Use the Download button above to save it.</span>
+                    </div>
+                    <iframe id="solutionPreviewFrame" class="sol-preview-iframe"
+                        title="Solution Preview" allowfullscreen></iframe>
+                </div>
+
+                <!-- CHAT PANEL -->
+                <div class="sol-chat-panel">
+                    <div class="sol-chat-header">
+                        <i class="fas fa-comments"></i> Ask the Tutor
+                        <span class="sol-chat-counter" id="chatCounter">0 / 5 messages used</span>
+                    </div>
+                    <div class="sol-chat-messages" id="chatMessages">
+                        <div class="sol-chat-empty">
+                            <i class="fas fa-comment-dots"></i>
+                            <p>Have a question about this solution? Ask the tutor below.</p>
+                        </div>
+                    </div>
+                    <div class="sol-chat-limit-banner" id="chatLimitBanner" style="display:none;">
+                        <i class="fas fa-lock"></i> You've used all 5 free follow-up messages for this solution.
+                    </div>
+                    <div class="sol-chat-input-row" id="chatInputRow">
+                        <textarea class="sol-chat-input" id="chatInput"
+                            placeholder="Type your question…" rows="2"
+                            onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendChatMessage();}"></textarea>
+                        <button class="sol-chat-send" id="chatSendBtn" onclick="sendChatMessage()">
+                            <i class="fas fa-paper-plane"></i>
+                        </button>
+                    </div>
+                </div>
+
+            </div><!-- /.sol-preview-panes -->
+        </div>
+    </div>
+
+    <script src="auth.js"></script>
+    <script src="resources_store.js"></script>
+</body>
+</html>

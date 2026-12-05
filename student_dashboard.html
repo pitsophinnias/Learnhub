@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Student Dashboard – LearnHub</title>
+    <link rel="stylesheet" href="styles.css">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800&family=Poppins:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <style>
+        /* ── Wallet chip in nav ── */
+        .wallet-badge {
+            display: flex;
+            align-items: center;
+            gap: 5px;
+            background: rgba(16,185,129,0.12);
+            border: 1.5px solid rgba(16,185,129,0.3);
+            border-radius: 99px;
+            padding: 4px 12px;
+            font-family: 'Poppins', sans-serif;
+            font-weight: 700;
+            font-size: 0.8rem;
+            color: #059669;
+            cursor: pointer;
+            transition: background 0.15s;
+        }
+        .wallet-badge:hover { background: rgba(16,185,129,0.2); }
+        .wallet-badge i { font-size: 0.75rem; }
+
+        /* ── Bundle banner — active state with expiry ── */
+        .bundle-expiry {
+            font-size: 0.75rem;
+            font-weight: 600;
+            color: #059669;
+            margin-top: 3px;
+            display: none;
+        }
+        .bundle-banner.active .bundle-expiry { display: block; }
+
+        /* ── Wallet panel on dashboard ── */
+        .wallet-panel {
+            background: white;
+            border: 1.5px solid #E2E8F0;
+            border-radius: 16px;
+            padding: 20px 24px;
+            margin-bottom: 28px;
+            display: none;
+        }
+        .wallet-panel.visible { display: block; }
+        .wallet-panel-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin-bottom: 14px;
+        }
+        .wallet-panel-title {
+            font-family: 'Poppins', sans-serif;
+            font-weight: 700;
+            font-size: 0.95rem;
+            color: #0F172A;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+        .wallet-panel-title i { color: #059669; }
+        .wallet-balances {
+            display: flex;
+            gap: 20px;
+            flex-wrap: wrap;
+        }
+        .wallet-bal-item {
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+        }
+        .wallet-bal-label {
+            font-size: 0.72rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.06em;
+            color: #94A3B8;
+        }
+        .wallet-bal-value {
+            font-family: 'Poppins', sans-serif;
+            font-weight: 800;
+            font-size: 1.4rem;
+            color: #0F172A;
+        }
+        .wallet-bal-value.cash { color: #059669; }
+        .wallet-topup-btn {
+            font-family: 'Poppins', sans-serif;
+            font-weight: 700;
+            font-size: 0.8rem;
+            background: linear-gradient(135deg, #059669, #047857);
+            color: white;
+            border: none;
+            border-radius: 8px;
+            padding: 8px 16px;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            text-decoration: none;
+        }
+    </style>
+</head>
+<body>
+
+    <!-- ======== NAV ======== -->
+    <nav class="dash-nav">
+        <div class="nav-inner">
+            <a href="index.html" class="nav-brand">
+                <div class="brand-dot"><i class="fas fa-graduation-cap"></i></div>
+                <span>LearnHub</span>
+            </a>
+            <div class="nav-right">
+                <!-- Wallet balance — only shown when bundle active -->
+                <div class="wallet-badge" id="navWallet" style="display:none;" onclick="scrollToWallet()" title="Your wallet balance">
+                    <i class="fas fa-coins"></i>
+                    <span>M<span id="navCash">0.00</span></span>
+                </div>
+                <div class="points-badge">
+                    <i class="fas fa-star"></i>
+                    <span id="navPoints">0</span> pts
+                </div>
+                <div class="nav-avatar" id="navAvatar">?</div>
+                <button class="nav-logout" onclick="logout()">
+                    <i class="fas fa-sign-out-alt"></i> Logout
+                </button>
+            </div>
+        </div>
+    </nav>
+
+    <!-- ======== MAIN CONTENT ======== -->
+    <main class="dash-main">
+
+        <!-- Welcome Banner -->
+        <div class="welcome-banner">
+            <div class="welcome-text">
+                <h1 id="welcomeMsg">Welcome back! 👋</h1>
+                <p id="welcomeSub">Keep pushing — your LGCSE results depend on every session.</p>
+                <span class="exam-tag" id="welcomeTag">🎓 LGCSE 2026 Prep</span>
+            </div>
+            <div class="welcome-right">
+                <div class="big-number" id="streakNum">0</div>
+                <small>day streak 🔥</small>
+                <div class="rank-chip" id="rankChip" style="display:none;">
+                    <i class="fas fa-trophy"></i>
+                    <span id="rankText">#— overall</span>
+                </div>
+                <div class="rank-behind" id="rankBehind" style="display:none;">
+                    <span id="rankBehindText"></span>
+                </div>
+            </div>
+        </div>
+
+        <!-- Core Bundle Banner -->
+        <div class="bundle-banner" id="bundleBanner">
+            <div class="bundle-left">
+                <div class="bundle-icon"><i class="fas fa-rocket"></i></div>
+                <div class="bundle-text">
+                    <h3 id="bundleTitle">Unlock the Core Bundle</h3>
+                    <p id="bundleDesc">Get Pro Study Plans, unlimited Exam Arena, starter resources + 100 pts</p>
+                    <div class="bundle-expiry" id="bundleExpiry"></div>
+                </div>
+            </div>
+            <button class="btn-unlock" id="bundleBtn" onclick="showBundleModal()">
+                <i class="fas fa-lock-open"></i> Activate — M50
+            </button>
+        </div>
+
+        <!-- Wallet Panel (visible when bundle active and cash_balance > 0) -->
+        <div class="wallet-panel" id="walletPanel">
+            <div class="wallet-panel-header">
+                <div class="wallet-panel-title">
+                    <i class="fas fa-wallet"></i> My Wallet
+                </div>
+                <a href="payment_portal.html" class="wallet-topup-btn">
+                    <i class="fas fa-plus"></i> Top Up
+                </a>
+            </div>
+            <div class="wallet-balances">
+                <div class="wallet-bal-item">
+                    <div class="wallet-bal-label">Cash Balance</div>
+                    <div class="wallet-bal-value cash">M<span id="walletCash">0.00</span></div>
+                </div>
+                <div class="wallet-bal-item">
+                    <div class="wallet-bal-label">Points</div>
+                    <div class="wallet-bal-value"><span id="walletPoints">0</span> pts</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Stats Row -->
+        <div class="stats-row">
+            <div class="stat-card">
+                <div class="stat-icon blue"><i class="fas fa-gamepad"></i></div>
+                <div class="stat-info">
+                    <div class="value" id="statGames">0</div>
+                    <div class="label">Games Played</div>
+                </div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-icon green"><i class="fas fa-trophy"></i></div>
+                <div class="stat-info">
+                    <div class="value" id="statScore">0</div>
+                    <div class="label">Best Score</div>
+                </div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-icon amber"><i class="fas fa-fire"></i></div>
+                <div class="stat-info">
+                    <div class="value" id="statStreak">0</div>
+                    <div class="label">Best Streak</div>
+                </div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-icon purple"><i class="fas fa-star"></i></div>
+                <div class="stat-info">
+                    <div class="value" id="statPoints">0</div>
+                    <div class="label">Points</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Feature Cards -->
+        <div class="section-title"><i class="fas fa-th-large"></i> Your Learning Hub</div>
+        <div class="features-grid">
+
+            <!-- Exam Arena Card -->
+            <a href="exam_arena.html" class="feature-card">
+                <div class="card-header">
+                    <div class="card-icon-wrap exam"><i class="fas fa-bolt"></i></div>
+                    <span class="card-badge free" id="examBadge">FREE TRIAL</span>
+                </div>
+                <div class="card-body">
+                    <h2>Exam Arena ⚡</h2>
+                    <p>Gamified quiz battles with LGCSE-style questions. Choose subjects, difficulty levels, and compete on the leaderboard.</p>
+                </div>
+                <div class="card-footer">
+                    <span class="card-cta purple"><i class="fas fa-play"></i> Play Now</span>
+                    <span class="card-mini-stat" id="examStat">0 games played</span>
+                </div>
+            </a>
+
+            <!-- Study Plans Card -->
+            <a href="study_plans.html" class="feature-card">
+                <div class="card-header">
+                    <div class="card-icon-wrap study"><i class="fas fa-calendar-check"></i></div>
+                    <span class="card-badge free" id="studyBadge">FREE</span>
+                </div>
+                <div class="card-body">
+                    <h2>Study Plans 📅</h2>
+                    <p>Structured 2-week study plan for one subject. Upgrade to Pro for multi-subject plans, progress tracking, and adjustments.</p>
+                </div>
+                <div class="card-footer">
+                    <span class="card-cta"><i class="fas fa-arrow-right"></i> View Plans</span>
+                    <span class="card-mini-stat" id="studyStat">No active plan</span>
+                </div>
+            </a>
+
+            <!-- Resources Store Card -->
+            <a href="resources_store.html" class="feature-card">
+                <div class="card-header">
+                    <div class="card-icon-wrap store"><i class="fas fa-book-open"></i></div>
+                    <span class="card-badge locked" id="storeBadge">LOCKED</span>
+                </div>
+                <div class="card-body">
+                    <h2>Resources Store 📚</h2>
+                    <p>Past papers, video solutions, worksheets, and marking rubrics. Starter pack included in Core Bundle.</p>
+                </div>
+                <div class="card-footer">
+                    <span class="card-cta amber"><i class="fas fa-shopping-bag"></i> Browse Store</span>
+                    <span class="card-mini-stat" id="storeStat">0 resources owned</span>
+                </div>
+            </a>
+
+            <!-- Ask Anything Card -->
+            <a href="#" class="feature-card" onclick="openChat(); return false;">
+                <div class="card-header">
+                    <div class="card-icon-wrap chat"><i class="fas fa-comment-dots"></i></div>
+                    <span class="card-badge free">ALWAYS FREE</span>
+                </div>
+                <div class="card-body">
+                    <h2>Ask Anything 💬</h2>
+                    <p>Stuck on a concept? Ask our AI tutor anything — Mathematics, Physics, Chemistry, and more. Available 24/7.</p>
+                </div>
+                <div class="card-footer">
+                    <span class="card-cta green"><i class="fas fa-comments"></i> Start Chatting</span>
+                    <span class="card-mini-stat">No limit</span>
+                </div>
+            </a>
+
+        </div>
+
+        <!-- Quick Actions -->
+        <div class="section-title"><i class="fas fa-bolt"></i> Quick Actions</div>
+        <div class="quick-actions">
+            <a href="exam_arena.html" class="qa-btn">
+                <i class="fas fa-play-circle"></i>
+                <span>Start New Quiz</span>
+            </a>
+            <a href="study_plans.html" class="qa-btn">
+                <i class="fas fa-calendar-check"></i>
+                <span>My Study Plan</span>
+            </a>
+            <a href="exam_arena.html#leaderboard" class="qa-btn">
+                <i class="fas fa-trophy"></i>
+                <span>View Leaderboard</span>
+            </a>
+            <a href="#" onclick="openChat(); return false;" class="qa-btn">
+                <i class="fas fa-robot"></i>
+                <span>Ask AI Tutor</span>
+            </a>
+        </div>
+
+    </main>
+
+    <!-- ======== FLOATING CHAT BUTTON ======== -->
+    <button class="chat-fab" onclick="openChat()" title="Ask Anything — Always Free">
+        <i class="fas fa-comment-dots"></i>
+        <span class="chat-tooltip">Ask Anything — Free</span>
+    </button>
+
+    <!-- ======== CHAT MODAL ======== -->
+    <div class="chat-modal" id="chatModal">
+        <div class="chat-modal-header">
+            <h3><i class="fas fa-robot"></i> AI Tutor <span class="free-badge-chat">FREE</span></h3>
+            <button class="chat-close" onclick="closeChat()">×</button>
+        </div>
+        <div class="chat-messages" id="chatMessages">
+            <div class="chat-msg bot">
+                Hey! 👋 I'm your LearnHub AI Tutor. Ask me anything about your subjects — Maths, Physics, Chemistry, Biology, English, and more!
+            </div>
+        </div>
+        <div class="chat-input-row">
+            <input
+                type="text"
+                id="chatInput"
+                placeholder="Ask a question…"
+                onkeydown="if(event.key==='Enter') sendChat()"
+            >
+            <button class="chat-send" onclick="sendChat()">
+                <i class="fas fa-paper-plane"></i>
+            </button>
+        </div>
+    </div>
+
+    <!-- ======== CORE BUNDLE MODAL ======== -->
+    <div class="modal-overlay" id="bundleModal" onclick="hideBundleModal(event)">
+        <div class="modal-box">
+            <div class="modal-icon"><i class="fas fa-rocket"></i></div>
+            <h2>Activate Core Bundle</h2>
+            <p>Unlock all premium features and supercharge your LGCSE prep!</p>
+            <ul class="bundle-perks">
+                <li><i class="fas fa-check-circle"></i> Pro Study Plans — unlimited subjects</li>
+                <li><i class="fas fa-check-circle"></i> Unlimited Exam Arena games</li>
+                <li><i class="fas fa-check-circle"></i> Starter Resources Pack</li>
+                <li><i class="fas fa-check-circle"></i> +100 LearnHub Points</li>
+                <li><i class="fas fa-check-circle"></i> Progress Reports</li>
+            </ul>
+
+            <!-- Price tag -->
+            <div style="background:#F0FDF4; border:1.5px solid #A7F3D0; border-radius:12px; padding:14px 16px; margin:16px 0; text-align:center;">
+                <div style="font-family:'Poppins',sans-serif; font-weight:800; font-size:1.5rem; color:#065F46;">M50 <span style="font-size:0.9rem; font-weight:600; color:#059669;">/ month</span></div>
+                <div style="font-size:0.8rem; font-weight:600; color:#059669; margin-top:2px;">Pay via Mpesa or EcoCash · Parent/guardian can pay</div>
+            </div>
+
+            <div class="modal-actions">
+                <!-- Primary: go to payment portal -->
+                <a href="payment_portal.html" class="btn-modal-primary" style="text-decoration:none; display:flex; align-items:center; justify-content:center; gap:8px;">
+                    <i class="fas fa-credit-card"></i> Pay M50 — Activate Now
+                </a>
+                <button class="btn-modal-secondary" onclick="hideBundleModal()">Maybe Later</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ======== COMING SOON MODAL ======== -->
+    <div class="modal-overlay" id="comingSoonModal" onclick="hideComingSoon(event)">
+        <div class="modal-box">
+            <div class="modal-icon" style="background:var(--blue-light); color:var(--blue);">
+                <i class="fas fa-hammer"></i>
+            </div>
+            <h2 id="comingSoonTitle">Coming Soon!</h2>
+            <p>This feature is currently being built. Check back soon — it's going to be great!</p>
+            <p style="margin-top:10px;">In the meantime, try the <strong>Exam Arena</strong> — it's ready to go! ⚡</p>
+            <div class="modal-actions">
+                <a href="exam_arena.html" class="btn-modal-primary" style="text-decoration:none; display:flex; align-items:center; justify-content:center; gap:6px;">
+                    <i class="fas fa-play"></i> Go to Exam Arena
+                </a>
+                <button class="btn-modal-secondary" onclick="hideComingSoon()">Close</button>
+            </div>
+        </div>
+    </div>
+
+    <script src="auth.js"></script>
+    <script src="student_dashboard.js"></script>
+
+</body>
+</html>

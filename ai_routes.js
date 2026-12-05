@@ -1,0 +1,320 @@
+// =============================================
+// LearnHub — AI Proxy Routes  (ai_routes.js)
+// Uses the NEW HuggingFace Inference Providers
+// router (router.huggingface.co) — OpenAI-
+// compatible chat completions API.
+//
+// Free tier: ~1,000 requests/day, no local
+// download, no GPU needed, no extra cost.
+//
+// Mount in server.js (already done):
+//   const aiRoutes = require('./ai_routes');
+//   app.use('/api/ai', aiRoutes);
+// =============================================
+
+const express = require('express');
+const https   = require('https');
+const router  = express.Router();
+
+// ── Config ────────────────────────────────────────────────────────
+// The new HF router — OpenAI-compatible chat completions endpoint.
+const HF_HOST  = 'router.huggingface.co';
+const HF_PATH  = '/v1/chat/completions';
+const HF_TOKEN = process.env.HF_TOKEN;
+
+// Model to use. Mistral-7B-Instruct-v0.3 is free-tier, well-supported,
+// and excellent at structured MCQ generation with our prompt format.
+// Alternatives if this hits rate limits:
+//   'meta-llama/Meta-Llama-3.1-8B-Instruct'
+//   'Qwen/Qwen2.5-7B-Instruct'
+// meta-llama/Llama-3.1-8B-Instruct is confirmed free on the HF router.
+// Fallback chain if it ever hits rate limits:
+//   'Qwen/Qwen2.5-7B-Instruct'
+//   'HuggingFaceTB/SmolLM3-3B'
+const HF_MODEL = process.env.HF_MODEL || 'meta-llama/Llama-3.1-8B-Instruct';
+
+// ── Difficulty labels ─────────────────────────────────────────────
+const DIFF_LABEL = {
+    basic:        'Basic',
+    application:  'Application',
+    'exam-style': 'Exam-Style',
+};
+
+// ── Internal: POST to HF router (chat completions) ────────────────
+function callHF(messages) {
+    return new Promise((resolve, reject) => {
+        const body = JSON.stringify({
+            model:       HF_MODEL,
+            messages:    messages,
+            max_tokens:  400,
+            temperature: 0.75,
+            top_p:       0.9,
+            stream:      false,
+        });
+
+        const req = https.request({
+            hostname: HF_HOST,
+            path:     HF_PATH,
+            method:   'POST',
+            headers: {
+                'Authorization': `Bearer ${HF_TOKEN}`,
+                'Content-Type':  'application/json',
+                'Content-Length': Buffer.byteLength(body),
+            },
+        }, (res) => {
+            let data = '';
+            res.on('data', chunk => { data += chunk; });
+            res.on('end', () => {
+                console.log(`[AI Proxy] HF router: HTTP ${res.statusCode} (${data.length} bytes)`);
+
+                if (res.statusCode === 503) {
+                    let parsed = {};
+                    try { parsed = JSON.parse(data); } catch (_) {}
+                    const err = new Error('model_loading');
+                    err.retryAfter = parsed.estimated_time || 20;
+                    return reject(err);
+                }
+
+                if (res.statusCode === 429) {
+                    const err = new Error('rate_limited');
+                    err.status = 429;
+                    return reject(err);
+                }
+
+                if (res.statusCode !== 200) {
+                    return reject(new Error(`HF ${res.statusCode}: ${data.slice(0, 300)}`));
+                }
+
+                try {
+                    const json    = JSON.parse(data);
+                    const content = json.choices?.[0]?.message?.content;
+                    if (!content) return reject(new Error('HF returned no content in response'));
+                    resolve(content.trim());
+                } catch (e) {
+                    reject(new Error(`HF response not valid JSON: ${data.slice(0, 100)}`));
+                }
+            });
+        });
+
+        req.on('error', reject);
+        req.setTimeout(55_000, () => req.destroy(new Error('HF request timed out')));
+        req.write(body);
+        req.end();
+    });
+}
+
+// ── MCQ system prompt ─────────────────────────────────────────────
+const SYSTEM_PROMPT =
+    'You are an IGCSE exam question writer creating TEXT-ONLY multiple choice questions. ' +
+    'CRITICAL RULES — follow every one without exception: ' +
+    '(1) NEVER reference a diagram, figure, graph, image, map, chart, or table. ' +
+    '(2) NEVER start with "The diagram below", "The figure shows", "Refer to", ' +
+    '"Look at", "The graph shows", "The table shows", or similar. ' +
+    '(3) Every question must be fully self-contained — answerable from text alone. ' +
+    '(4) All four answer options A B C D MUST be different from each other. ' +
+    'Never repeat the same value or text in more than one option. ' +
+    'Each wrong option must be a plausible but distinct incorrect answer. ' +
+    '(5) Use EXACTLY this format and nothing else:\n\n' +
+    'Question: <question text — no diagram or visual references>\n' +
+    'A. <option>\n' +
+    'B. <option>\n' +
+    'C. <option>\n' +
+    'D. <option>\n' +
+    'Answer: <A or B or C or D>\n' +
+    'Explanation: <one sentence explaining the correct answer>';
+
+function buildUserMessage(subject, difficulty, previousQuestions) {
+    const diff = DIFF_LABEL[difficulty] || difficulty;
+    let msg = `Generate ONE ${diff}-difficulty IGCSE multiple choice question for ${subject}. `
+            + `The question MUST be fully answerable from text alone — no diagrams, graphs, figures, maps, or images.`;
+    if (previousQuestions && previousQuestions.length > 0) {
+        msg += `\n\nDo NOT repeat any of these questions that have already been generated:\n`;
+        previousQuestions.forEach((q, i) => {
+            msg += `${i + 1}. ${q}\n`;
+        });
+        msg += `\nGenerate a completely different question on a different topic.`;
+    }
+    return msg;
+}
+
+// ── MCQ parser ────────────────────────────────────────────────────
+function parseMCQ(raw, difficulty) {
+    if (!raw || raw.length < 30) return null;
+
+    const text = raw
+        .replace(/\r\n/g, '\n')
+        .replace(/\r/g, '\n')
+        .trim();
+
+    const qMatch = text.match(
+        /(?:Question|Q)[:\s]+(.+?)(?=\n\s*[A-D][.)]\s|\n\s*Answer\s*:)/is
+    );
+    const question = qMatch ? qMatch[1].replace(/\n/g, ' ').trim() : null;
+
+    function extractOpt(letter, nextLetter) {
+        const stop = nextLetter
+            ? `(?=\\n\\s*${nextLetter}[.)])`
+            : `(?=\\n\\s*(?:Answer|Explanation)\\s*:|$)`;
+        const re = new RegExp(`(?:^|\\n)\\s*${letter}[.):]\\s*(.+?)${stop}`, 'is');
+        const m  = text.match(re);
+        return m ? m[1].replace(/\n/g, ' ').trim() : null;
+    }
+
+    const optA = extractOpt('A', 'B');
+    const optB = extractOpt('B', 'C');
+    const optC = extractOpt('C', 'D');
+    const optD = extractOpt('D', null);
+
+    const ansMatch  = text.match(/Answer\s*[:\-]\s*([A-D])/i);
+    const ansLetter = ansMatch ? ansMatch[1].toUpperCase() : null;
+
+    const expMatch    = text.match(/Explanation\s*[:\-]\s*(.+?)(?:\n|$)/is);
+    const explanation = expMatch ? expMatch[1].replace(/\n/g, ' ').trim() : null;
+
+    if (!question || !optA || !optB || !optC || !optD || !ansLetter) {
+        console.warn('[AI Proxy] Parse failed:', { question, optA, optB, optC, optD, ansLetter });
+        console.warn('[AI Proxy] Raw:\n', raw.slice(0, 400));
+        return null;
+    }
+
+    // Reject questions that reference a visual the student can't see
+    const DIAGRAM_PATTERNS = [
+        /the diagram (below|above|shows)/i,
+        /the figure (below|above|shows)/i,
+        /the graph (below|above|shows)/i,
+        /the table (below|above|shows)/i,
+        /the map (below|above|shows)/i,
+        /the chart (below|above|shows)/i,
+        /refer to (the )?(diagram|figure|graph|table|image)/i,
+        /look at (the )?(diagram|figure|graph|table|image)/i,
+        /as shown in/i,
+        /shown below/i,
+        /shown above/i,
+        /in the (diagram|figure|image|graph|table)/i,
+    ];
+    const hasDiagramRef = DIAGRAM_PATTERNS.some(p => p.test(question));
+    if (hasDiagramRef) {
+        console.warn('[AI Proxy] Rejected diagram-dependent question:', question.slice(0, 80));
+        return null;
+    }
+
+    const opts       = [optA, optB, optC, optD];
+    const correctIdx = { A: 0, B: 1, C: 2, D: 3 }[ansLetter];
+
+    // Reject if any two options are identical (guards against model generating duplicates)
+    const uniqueOpts = new Set(opts.map(o => o.trim().toLowerCase()));
+    if (uniqueOpts.size < 4) {
+        console.warn('[AI Proxy] Rejected: duplicate options detected:', opts);
+        return null;
+    }
+
+    // Shuffle options so the correct answer is in a random position
+    const indexed = opts.map((v, i) => ({ v, orig: i }));
+    for (let i = indexed.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [indexed[i], indexed[j]] = [indexed[j], indexed[i]];
+    }
+
+    return {
+        question:    question,
+        options:     indexed.map(x => x.v),
+        correct:     indexed.findIndex(x => x.orig === correctIdx),
+        explanation: explanation || 'Refer to your IGCSE textbook for this topic.',
+        difficulty:  difficulty,
+        source:      'ai',
+    };
+}
+
+// ── POST /api/ai/generate ─────────────────────────────────────────
+router.post('/generate', async (req, res) => {
+    const { subject, difficulty, previousQuestions } = req.body || {};
+    if (!subject || !difficulty) {
+        return res.status(400).json({ error: 'subject and difficulty are required' });
+    }
+
+    console.log(`[AI Proxy] /generate  subject=${subject}  difficulty=${difficulty}  model=${HF_MODEL}  prev=${(previousQuestions||[]).length}`);
+
+    const messages = [
+        { role: 'system', content: SYSTEM_PROMPT },
+        { role: 'user',   content: buildUserMessage(subject, difficulty, previousQuestions || []) },
+    ];
+
+    try {
+        const raw    = await callHF(messages);
+        const parsed = parseMCQ(raw, difficulty);
+
+        if (!parsed) {
+            console.warn('[AI Proxy] Parse returned null — sending 422');
+            return res.status(422).json({ error: 'Model output could not be parsed', raw: raw.slice(0, 300) });
+        }
+
+        console.log(`[AI Proxy] ✅ "${parsed.question.slice(0, 65)}…"`);
+        return res.json(parsed);
+
+    } catch (err) {
+        if (err.message === 'model_loading') {
+            console.warn(`[AI Proxy] Model loading — retry in ${err.retryAfter}s`);
+            return res.status(503).json({ error: 'model_loading', retryAfter: err.retryAfter });
+        }
+        if (err.status === 429) {
+            console.warn('[AI Proxy] Rate limited (429)');
+            return res.status(429).json({ error: 'rate_limited' });
+        }
+        console.error('[AI Proxy] Error:', err.message);
+        return res.status(500).json({ error: err.message });
+    }
+});
+
+// ── POST /api/ai/recommend ────────────────────────────────────────
+router.post('/recommend', async (req, res) => {
+    const { subject, topic } = req.body || {};
+    if (!subject || !topic) {
+        return res.status(400).json({ error: 'subject and topic required' });
+    }
+
+    const messages = [
+        { role: 'system', content: 'You recommend Cambridge IGCSE textbooks. Reply with just the book title and chapter — one sentence.' },
+        { role: 'user',   content: `Recommend the textbook and chapter for "${topic}" in ${subject}.` },
+    ];
+
+    try {
+        const raw = await callHF(messages);
+        return res.json({ recommendation: raw || `See your Cambridge IGCSE ${subject} textbook for: ${topic}.` });
+    } catch (_) {
+        return res.json({ recommendation: `See your Cambridge IGCSE ${subject} textbook for: ${topic}.` });
+    }
+});
+
+// ── POST /api/ai/warmup ───────────────────────────────────────────
+// Sends a tiny chat message to wake up the model on HF infrastructure.
+router.post('/warmup', (req, res) => {
+    res.json({ status: 'pinging' });
+
+    const body = JSON.stringify({
+        model:      HF_MODEL,
+        messages:   [{ role: 'user', content: 'Hi' }],
+        max_tokens: 1,
+        stream:     false,
+    });
+
+    const req2 = https.request({
+        hostname: HF_HOST,
+        path:     HF_PATH,
+        method:   'POST',
+        headers: {
+            'Authorization':  `Bearer ${HF_TOKEN}`,
+            'Content-Type':   'application/json',
+            'Content-Length': Buffer.byteLength(body),
+        },
+    }, (r) => {
+        r.resume();
+        console.log(`[AI Proxy] Warm-up → HF router HTTP ${r.statusCode}`);
+    });
+
+    req2.on('error', e => console.warn('[AI Proxy] Warm-up failed (non-fatal):', e.message));
+    req2.setTimeout(15_000, () => req2.destroy());
+    req2.write(body);
+    req2.end();
+});
+
+module.exports = router;

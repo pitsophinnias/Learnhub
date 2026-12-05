@@ -8,6 +8,7 @@
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
 </head>
 <body>
+
     <header>
         <div class="container">
             <h1><i class="fas fa-tachometer-alt"></i> Admin Dashboard</h1>
@@ -16,27 +17,29 @@
     </header>
 
     <nav class="admin-nav">
-    <div class="container">
-        <button class="menu-toggle" id="menuToggle" aria-label="Toggle menu">
-            <i class="fas fa-bars"></i>
-        </button>
-        <ul id="navMenu">
-            <li><a href="admin.html" class="active"><i class="fas fa-tachometer-alt"></i> Dashboard</a></li>
-            <li><a href="admin-announcements.html"><i class="fas fa-bullhorn"></i> Announcements</a></li>
-            <li><a href="admin-tutors.html"><i class="fas fa-chalkboard-teacher"></i> Tutors</a></li>
-            <li><a href="admin-subjects.html"><i class="fas fa-book-open"></i> Subjects</a></li>
-            <li><a href="admin-reviews.html"><i class="fas fa-star"></i> Reviews</a></li>
-            <li><a href="admin-archives.html"><i class="fas fa-archive"></i> Archives</a></li>
-            <li class="admin-login-item"><a href="index.html"><i class="fas fa-home"></i> Home</a></li>
-        </ul>
-    </div>
-</nav>
+        <div class="container">
+            <button class="menu-toggle" id="menuToggle" aria-label="Toggle menu">
+                <i class="fas fa-bars"></i>
+            </button>
+            <ul id="navMenu">
+                <li><a href="admin.html" class="active"><i class="fas fa-tachometer-alt"></i> Dashboard</a></li>
+                <li><a href="admin-announcements.html"><i class="fas fa-bullhorn"></i> Announcements</a></li>
+                <li><a href="admin-tutors.html"><i class="fas fa-chalkboard-teacher"></i> Tutors</a></li>
+                <li><a href="admin-subjects.html"><i class="fas fa-book-open"></i> Subjects</a></li>
+                <li><a href="admin-reviews.html"><i class="fas fa-star"></i> Reviews</a></li>
+                <li><a href="admin-payments.html"><i class="fas fa-credit-card"></i> Payments</a></li>
+                <li><a href="admin-solutions.html"><i class="fas fa-paper-plane"></i> Requests</a></li>
+                <li><a href="admin-archives.html"><i class="fas fa-archive"></i> Archives</a></li>
+                <li class="admin-login-item"><a href="index.html"><i class="fas fa-home"></i> Home</a></li>
+            </ul>
+        </div>
+    </nav>
 
-<!-- Add overlay for mobile menu -->
-<div class="menu-overlay" id="menuOverlay"></div>
+    <div class="menu-overlay" id="menuOverlay"></div>
 
     <main class="container">
-        <!-- Quick Stats Section -->
+
+        <!-- Quick Stats -->
         <section id="quick-stats" style="margin-bottom: 40px;">
             <h2><i class="fas fa-chart-line"></i> Quick Stats</h2>
             <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 20px;">
@@ -56,9 +59,28 @@
                     <h3><i class="fas fa-chalkboard-teacher" style="color: #f39c12;"></i> Active Tutors</h3>
                     <p id="total-tutors" style="font-size: 2rem; font-weight: bold; color: #2c3e50;">0</p>
                 </div>
+                <div class="announcement-card">
+                    <h3><i class="fas fa-paper-plane" style="color: #9b59b6;"></i> Pending Requests</h3>
+                    <p id="total-pending-requests" style="font-size: 2rem; font-weight: bold; color: #2c3e50;">0</p>
+                    <p style="font-size: 0.8rem; margin-top: 5px;">
+                        <a href="admin-solutions.html" style="color: #9b59b6;">
+                            <i class="fas fa-arrow-right"></i> View Requests
+                        </a>
+                    </p>
+                </div>
+                <div class="announcement-card">
+                    <h3><i class="fas fa-clock" style="color: #e67e22;"></i> Pending Payments</h3>
+                    <p id="total-pending-payments" style="font-size: 2rem; font-weight: bold; color: #2c3e50;">0</p>
+                    <p style="font-size: 0.8rem; margin-top: 5px;">
+                        <a href="admin-payments.html" style="color: #e67e22;">
+                            <i class="fas fa-arrow-right"></i> View Payments
+                        </a>
+                    </p>
+                </div>
             </div>
         </section>
 
+        <!-- Bookings -->
         <section id="bookings">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; flex-wrap: wrap;">
                 <h2><i class="fas fa-calendar-check"></i> Recent Bookings</h2>
@@ -90,6 +112,7 @@
             </div>
         </section>
 
+        <!-- Contacts -->
         <section id="contacts">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px;">
                 <h2><i class="fas fa-envelope"></i> Contact Messages</h2>
@@ -118,6 +141,7 @@
                 <i class="fas fa-sign-out-alt"></i> Logout
             </button>
         </section>
+
     </main>
 
     <footer>
@@ -128,5 +152,6 @@
 
     <script src="admin.js"></script>
     <script src="admin-common.js"></script>
+
 </body>
 </html>
