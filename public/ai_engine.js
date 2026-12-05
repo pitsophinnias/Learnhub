@@ -58,7 +58,7 @@ const AI_ENGINE = (() => {
             const t0  = Date.now();
             const res = await fetch(PROXY_URL, {
                 method:  'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + localStorage.getItem('studentToken') },
                 body:    JSON.stringify({ subject, difficulty, previousQuestions }),
                 signal:  controller.signal,
             });
@@ -76,6 +76,10 @@ const AI_ENGINE = (() => {
             }
 
             if (res.status === 429) {
+                // The daily limit will not clear by retrying
+                const info = await res.clone().json().catch(() => ({}));
+                if (info.error === 'daily_limit') throw new Error('Daily AI question limit reached');
+
                 _log.warn('Rate limited (429). Waiting 6s then retrying…');
                 await _sleep(6000);
                 return _callProxy(subject, difficulty);
@@ -178,7 +182,7 @@ const AI_ENGINE = (() => {
         try {
             const res = await fetch('/api/ai/recommend', {
                 method:  'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + localStorage.getItem('studentToken') },
                 body:    JSON.stringify({ subject, topic }),
             });
             if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -193,7 +197,7 @@ const AI_ENGINE = (() => {
     // ── Public: warm the model via the proxy ─────────────────────
     async function warmUp() {
         try {
-            const res = await fetch('/api/ai/warmup', { method: 'POST' });
+            const res = await fetch('/api/ai/warmup', { method: 'POST', headers: { 'Authorization': 'Bearer ' + localStorage.getItem('studentToken') } });
             if (res.ok) _log.ok('Model warm-up ping sent via proxy.');
             else        _log.warn(`Warm-up returned HTTP ${res.status} — non-fatal.`);
         } catch (_) {

@@ -199,7 +199,8 @@ app.use('/api/solutions', solutionRoutes(pool, authenticateStudent, authenticate
 // ── AI Question Generation Proxy ──────────────────────────────────
 // Routes: POST /api/ai/generate  POST /api/ai/recommend  POST /api/ai/warmup
 // Calls HuggingFace server-side so the browser never hits CORS issues.
-app.use('/api/ai', aiRoutes);
+// Students only: every call spends Hugging Face credits.
+app.use('/api/ai', authenticateStudent, aiRoutes);
 
 // Serve request images for admin viewing only (token-gated, no student access)
 app.use('/uploads/request-images', authenticateToken,

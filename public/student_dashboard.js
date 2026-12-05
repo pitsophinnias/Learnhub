@@ -463,68 +463,60 @@ function closeChat() {
     document.getElementById('chatModal').classList.remove('open');
 }
 
-const AI_RESPONSES = {
-    keywords: [
-        { words: ['photosynthesis'],     reply: 'Photosynthesis is the process by which plants convert light energy into chemical energy (glucose). The equation is: 6CO₂ + 6H₂O + light → C₆H₁₂O₆ + 6O₂. It happens in the chloroplasts!' },
-        { words: ['quadratic'],           reply: 'For quadratic equations ax² + bx + c = 0, use the formula: x = (-b ± √(b² - 4ac)) / 2a. The discriminant (b² - 4ac) tells you how many solutions there are.' },
-        { words: ['newton', 'law'],       reply: "Newton's 3 Laws: 1) Objects stay at rest or motion unless acted on by a force. 2) F = ma. 3) Every action has an equal and opposite reaction. Which one do you need help with?" },
-        { words: ['osmosis'],             reply: 'Osmosis is the movement of water molecules from a region of high water concentration to low water concentration through a semi-permeable membrane.' },
-        { words: ['atom', 'electron'],    reply: 'An atom has a nucleus (protons + neutrons) surrounded by electrons in shells. The first shell holds 2 electrons, the second holds 8.' },
-        { words: ['mitosis', 'meiosis'],  reply: 'Mitosis produces 2 identical daughter cells (for growth/repair). Meiosis produces 4 genetically different cells (for sexual reproduction).' },
-        { words: ['algebra', 'equation'], reply: 'When solving equations: whatever you do to one side, do to the other. Collect like terms first, then isolate the variable.' },
-        { words: ['gradient', 'slope'],   reply: 'Gradient = rise/run = (y₂-y₁)/(x₂-x₁). For y = mx + c, m is your gradient!' },
-    ],
-    default: [
-        "Great question! That's a key LGCSE topic. Could you share a bit more about which part is confusing you? 🤔",
-        "I'm here to help! For that topic, I'd suggest reviewing your textbook first, then test yourself. Which subject is this for?",
-        "Good thinking to ask before the exam! Let me help you understand this concept step by step. Can you tell me more?",
-        "That's an important concept for your exams. Break it down into smaller parts — which specific part is tricky?",
-    ]
-};
+// The last few turns, so follow-up questions make sense
+let chatHistory = [];
+let chatBusy = false;
 
-function sendChat() {
-    const input    = document.getElementById('chatInput');
-    const text     = input.value.trim();
-    if (!text) return;
-
+function addChatMessage(kind, text) {
     const messages = document.getElementById('chatMessages');
-
-    const userMsg = document.createElement('div');
-    userMsg.className = 'chat-msg user';
-    userMsg.textContent = text;
-    messages.appendChild(userMsg);
-
-    input.value = '';
-
-    const typing = document.createElement('div');
-    typing.className = 'chat-msg typing';
-    typing.textContent = 'Thinking…';
-    messages.appendChild(typing);
+    const el = document.createElement('div');
+    el.className = 'chat-msg ' + kind;
+    el.textContent = text;
+    el.style.whiteSpace = 'pre-wrap';
+    messages.appendChild(el);
     messages.scrollTop = messages.scrollHeight;
+    return el;
+}
 
-    setTimeout(() => {
-        typing.remove();
+async function sendChat() {
+    const input = document.getElementById('chatInput');
+    const text  = input.value.trim().slice(0, 500);
+    if (!text || chatBusy) return;
+    chatBusy = true;
 
-        const lowerText = text.toLowerCase();
-        let reply = null;
+    addChatMessage('user', text);
+    input.value = '';
+    const typing = addChatMessage('typing', 'Thinking…');
+    const turns = [...chatHistory, { role: 'user', content: text }];
 
-        for (const item of AI_RESPONSES.keywords) {
-            if (item.words.some(w => lowerText.includes(w))) {
-                reply = item.reply;
-                break;
-            }
+    let reply;
+    try {
+        const res = await fetch('/api/ai/chat', {
+            method:  'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Authorization': 'Bearer ' + localStorage.getItem('studentToken'),
+            },
+            body: JSON.stringify({ messages: turns }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok) {
+            reply = data.reply;
+            chatHistory = [...turns, { role: 'assistant', content: reply.slice(0, 2000) }].slice(-6);
+        } else if (data.error === 'daily_limit') {
+            reply = `You have used your ${data.limit} questions for today. Please come back tomorrow.`;
+        } else if (res.status === 401 || res.status === 403) {
+            reply = 'Your session has ended. Please log in again.';
+        } else {
+            reply = 'The AI Tutor is unavailable right now. Please try again later.';
         }
+    } catch (_) {
+        reply = 'Could not reach LearnHub. Check your connection and try again.';
+    }
 
-        if (!reply) {
-            reply = AI_RESPONSES.default[Math.floor(Math.random() * AI_RESPONSES.default.length)];
-        }
-
-        const botMsg = document.createElement('div');
-        botMsg.className = 'chat-msg bot';
-        botMsg.textContent = reply;
-        messages.appendChild(botMsg);
-        messages.scrollTop = messages.scrollHeight;
-    }, 900);
+    typing.remove();
+    addChatMessage('bot', reply);
+    chatBusy = false;
 }
 
 /* ---------- Logout ---------- */

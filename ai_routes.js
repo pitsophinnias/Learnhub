@@ -226,8 +226,57 @@ function parseMCQ(raw, difficulty) {
     };
 }
 
+// ── Daily limits per student ──────────────────────────────────────
+// Held in memory, so a server restart resets the counts.
+const LIMITS = { chat: 20, questions: 200 };
+let usageDay = '';
+const usage = new Map();
+
+function limit(kind) {
+    return (req, res, next) => {
+        const today = new Date().toISOString().slice(0, 10);
+        if (today !== usageDay) { usage.clear(); usageDay = today; }
+        const key  = kind + ':' + req.student.id;
+        const used = usage.get(key) || 0;
+        if (used >= LIMITS[kind]) {
+            return res.status(429).json({ error: 'daily_limit', limit: LIMITS[kind] });
+        }
+        usage.set(key, used + 1);
+        req.refundUse = () => usage.set(key, usage.get(key) - 1);
+        next();
+    };
+}
+
+// ── POST /api/ai/chat ─ dashboard AI Tutor ────────────────────────
+const TUTOR_PROMPT =
+    'You are the LearnHub AI Tutor for secondary school students in Lesotho studying for LGCSE and IGCSE. ' +
+    'Explain clearly and briefly, in under 150 words, using plain text without markdown. ' +
+    'Help only with school subjects and study skills. If you are not sure of a fact, say so.';
+
+router.post('/chat', (req, res, next) => {
+    // Validate before counting the message against the limit
+    const list = req.body?.messages;
+    const valid = Array.isArray(list) && list.length > 0 && list.length <= 7 &&
+        list.every(m => ['user', 'assistant'].includes(m?.role) &&
+            typeof m.content === 'string' && m.content.trim() && m.content.length <= 2000) &&
+        list[list.length - 1].role === 'user' && list[list.length - 1].content.length <= 500;
+    if (!valid) return res.status(400).json({ error: 'Invalid message' });
+    next();
+}, limit('chat'), async (req, res) => {
+    const history = req.body.messages.map(({ role, content }) => ({ role, content }));
+    try {
+        const reply = await callHF([{ role: 'system', content: TUTOR_PROMPT }, ...history]);
+        if (!reply) throw new Error('Empty reply');
+        res.json({ reply });
+    } catch (err) {
+        req.refundUse();
+        console.error('[AI Proxy] Chat error:', err.message);
+        res.status(503).json({ error: 'unavailable' });
+    }
+});
+
 // ── POST /api/ai/generate ─────────────────────────────────────────
-router.post('/generate', async (req, res) => {
+router.post('/generate', limit('questions'), async (req, res) => {
     const { subject, difficulty, previousQuestions } = req.body || {};
     if (!subject || !difficulty) {
         return res.status(400).json({ error: 'subject and difficulty are required' });
@@ -267,7 +316,7 @@ router.post('/generate', async (req, res) => {
 });
 
 // ── POST /api/ai/recommend ────────────────────────────────────────
-router.post('/recommend', async (req, res) => {
+router.post('/recommend', limit('questions'), async (req, res) => {
     const { subject, topic } = req.body || {};
     if (!subject || !topic) {
         return res.status(400).json({ error: 'subject and topic required' });
@@ -288,7 +337,7 @@ router.post('/recommend', async (req, res) => {
 
 // ── POST /api/ai/warmup ───────────────────────────────────────────
 // Sends a tiny chat message to wake up the model on HF infrastructure.
-router.post('/warmup', (req, res) => {
+router.post('/warmup', limit('questions'), (req, res) => {
     res.json({ status: 'pinging' });
 
     const body = JSON.stringify({
