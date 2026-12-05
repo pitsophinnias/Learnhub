@@ -33,7 +33,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     ws.onopen = () => {
         console.log('WebSocket connected on admin');
-        ws.send(JSON.stringify({ type: 'admin_login', adminId }));
+        ws.send(JSON.stringify({ type: 'admin_login', token: localStorage.getItem('adminToken') }));
     };
 
     ws.onmessage = (event) => {
@@ -315,7 +315,10 @@ document.addEventListener('DOMContentLoaded', () => {
         try {
             const verifyResponse = await fetch('/api/verify-delete-password', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${localStorage.getItem('adminToken')}`,
+                },
                 body: JSON.stringify({ password }),
             });
             const verifyData = await verifyResponse.json();

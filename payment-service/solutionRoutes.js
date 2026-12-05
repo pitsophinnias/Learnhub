@@ -192,6 +192,8 @@ module.exports = function makeSolutionRouter(pool, authenticateStudent, authenti
         );
         if (!check.rows[0]) return res.status(403).json({ error: 'Access denied' });
 
+      } else if (role !== 'admin') {
+        return res.status(403).json({ error: 'Access denied' });
       } else {
         // Admin/tutor: must be the fulfiller
         const check = await pool.query(

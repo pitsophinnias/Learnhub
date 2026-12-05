@@ -78,11 +78,25 @@ async function loadRequests() {
         }
 
         grid.innerHTML = rows.map(r => buildRequestCard(r)).join('');
+        loadRequestImages(grid);
 
     } catch (err) {
         console.error('[Solutions] Load requests error:', err.message);
         grid.innerHTML = `<div class="empty-state"><i class="fas fa-exclamation-triangle" style="color:#e74c3c;"></i><p style="font-weight:600;">Failed to load. Check your connection.</p></div>`;
     }
+}
+
+// <img> tags cannot send the Authorization header, so fetch each image first.
+function loadRequestImages(root) {
+    root.querySelectorAll('img[data-src]').forEach(async img => {
+        try {
+            const res = await fetch(img.dataset.src, { headers: { Authorization: `Bearer ${token}` } });
+            if (!res.ok) throw new Error(res.status);
+            img.src = URL.createObjectURL(await res.blob());
+        } catch (err) {
+            console.error('[Solutions] Image load error:', err.message);
+        }
+    });
 }
 
 function buildRequestCard(r) {
@@ -96,7 +110,7 @@ function buildRequestCard(r) {
         imagesHtml = `<div class="req-images">${r.image_paths.map(p => {
             const filename = p.split('/').pop().split('\\').pop();
             return `<img class="req-img"
-                src="/uploads/request-images/${filename}"
+                data-src="/uploads/request-images/${filename}"
                 alt="Question"
                 onclick="viewImage(this.src)"
                 title="Click to view">`;

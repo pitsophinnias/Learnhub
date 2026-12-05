@@ -27,13 +27,19 @@ const app = express();
 const PORT = process.env.PORT || 3000;
 
 const JWT_SECRET = process.env.JWT_SECRET;
-const DELETE_PASSWORD_HASH = '$2b$10$9k3Qz8J8k2j3m4n5p6q7r8s9t0u1v2w3x4y5z6a7b8c9d0e1f2g3';
+
+// Compare a typed secret with one from .env. An unset value never matches.
+function secretMatches(given, expected) {
+    if (!expected || typeof given !== 'string') return false;
+    const digest = v => crypto.createHash('sha256').update(v).digest();
+    return crypto.timingSafeEqual(digest(given), digest(expected));
+}
 
 // Middleware
 app.use(cors());
 app.use(bodyParser.json());
-app.use('/images', express.static(path.join(__dirname, 'images')));
-app.use(express.static(path.join(__dirname, '.')));
+// Only public/ is served. Uploads go through authenticated routes.
+app.use(express.static(path.join(__dirname, 'public')));
 
 // ==============================================
 // AUTHENTICATION MIDDLEWARE
@@ -45,6 +51,7 @@ const authenticateToken = (req, res, next) => {
     if (!token) return res.status(401).json({ error: 'Access denied' });
     try {
         const decoded = jwt.verify(token, JWT_SECRET);
+        if (decoded.role !== 'admin') return res.status(403).json({ error: 'Admin access only' });
         req.user = decoded;
         next();
     } catch (error) {
@@ -104,13 +111,19 @@ wss.on('connection', (ws, req) => {
     clients.add(ws);
 
     ws.on('message', (data) => {
-        const message = JSON.parse(data.toString());
-        if (message.type === 'admin_login' && message.adminId) {
-            ws.isAdmin = true;
-            ws.adminId = message.adminId;
-            adminClients.set(message.adminId, ws);
-            console.log(`Admin ${message.adminId} registered with WebSocket`);
+        let admin;
+        try {
+            const message = JSON.parse(data.toString());
+            if (message.type !== 'admin_login') return;
+            admin = jwt.verify(message.token, JWT_SECRET);
+        } catch (_) {
+            return;
         }
+        if (admin.role !== 'admin') return;
+        ws.isAdmin = true;
+        ws.adminId = admin.id;
+        adminClients.set(admin.id, ws);
+        console.log(`Admin ${admin.id} registered with WebSocket`);
     });
 
     ws.on('close', (code, reason) => {
@@ -196,10 +209,10 @@ app.use('/uploads/request-images', authenticateToken,
 // ADMIN AUTHENTICATION ENDPOINTS
 // ==============================================
 
-app.post('/api/verify-delete-password', async (req, res) => {
+app.post('/api/verify-delete-password', authenticateToken, async (req, res) => {
     try {
         const { password } = req.body;
-        const isMatch = await bcrypt.compare(password, DELETE_PASSWORD_HASH);
+        const isMatch = secretMatches(password, process.env.DELETE_PASSWORD);
         if (!isMatch) {
             return res.status(401).json({ error: 'Invalid delete password' });
         }
@@ -212,8 +225,12 @@ app.post('/api/verify-delete-password', async (req, res) => {
 
 app.post('/api/admin/register', async (req, res) => {
     try {
-        const { tutorId, username, password } = req.body;
+        const { tutorId, username, password, setupCode } = req.body;
         console.log('Admin registration attempt:', { tutorId, username });
+
+        if (!secretMatches(setupCode, process.env.ADMIN_SETUP_CODE)) {
+            return res.status(403).json({ error: 'Invalid setup code' });
+        }
 
         const tutorResult = await pool.query('SELECT id FROM tutors WHERE id = $1', [tutorId]);
         if (tutorResult.rows.length === 0) {
@@ -257,7 +274,7 @@ app.post('/api/admin/login', async (req, res) => {
             return res.status(401).json({ error: 'Invalid username or password' });
         }
 
-        const token = jwt.sign({ id: admin.id, username: admin.username }, JWT_SECRET, { expiresIn: '1h' });
+        const token = jwt.sign({ id: admin.id, username: admin.username, role: 'admin' }, JWT_SECRET, { expiresIn: '1h' });
         console.log('Admin logged in:', username);
         res.status(200).json({ token });
     } catch (error) {
@@ -387,23 +404,6 @@ app.post('/api/admin/reset-password', async (req, res) => {
     } catch (err) {
         console.error('Reset password endpoint error:', err);
         res.status(500).json({ error: 'Server error - please try again' });
-    }
-});
-
-app.get('/test-send-email', async (req, res) => {
-    try {
-        const info = await transporter.sendMail({
-            from: `"Test" <${process.env.EMAIL_USER}>`,
-            to: 'pitsophinnias@gmail.com',
-            subject: 'Test Email - LearnHub Local',
-            text: 'This is a manual test from your server.\nTime: ' + new Date().toISOString(),
-            html: '<h2>Test Email</h2><p>This is a manual test from your local server.</p><p>Time: ' + new Date().toISOString() + '</p>'
-        });
-        console.log('Test email sent - message ID:', info.messageId);
-        res.send('Test email sent! Check inbox/spam. Message ID: ' + info.messageId);
-    } catch (err) {
-        console.error('Test email failed:', err.message);
-        res.status(500).send('Failed: ' + err.message);
     }
 });
 
@@ -660,7 +660,7 @@ app.delete('/api/admin/tutors/:id', authenticateToken, async (req, res) => {
         const { id } = req.params;
         const { deletePassword } = req.body;
 
-        const isMatch = await bcrypt.compare(deletePassword, DELETE_PASSWORD_HASH);
+        const isMatch = secretMatches(deletePassword, process.env.DELETE_PASSWORD);
         if (!isMatch) {
             return res.status(401).json({ error: 'Invalid delete password' });
         }
