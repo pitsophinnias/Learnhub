@@ -217,7 +217,7 @@ app.post('/api/verify-delete-password', authenticateToken, async (req, res) => {
         const { password } = req.body;
         const isMatch = secretMatches(password, process.env.DELETE_PASSWORD);
         if (!isMatch) {
-            return res.status(401).json({ error: 'Invalid delete password' });
+            return res.status(400).json({ error: 'Invalid delete password' });
         }
         res.status(200).json({ message: 'Password verified' });
     } catch (error) {
@@ -441,10 +441,13 @@ app.get('/api/contacts', authenticateToken, async (req, res) => {
     }
 });
 
-app.delete('/api/contacts/:number', authenticateToken, async (req, res) => {
+app.delete('/api/contacts/:id', authenticateToken, async (req, res) => {
     try {
-        const { number } = req.params;
-        const result = await pool.query('DELETE FROM contacts WHERE number = $1 RETURNING *', [number]);
+        const id = Number(req.params.id);
+        if (!Number.isInteger(id)) {
+            return res.status(400).json({ error: 'Invalid contact id' });
+        }
+        const result = await pool.query('DELETE FROM contacts WHERE id = $1 RETURNING *', [id]);
         if (result.rows.length === 0) {
             return res.status(404).json({ error: 'Contact not found' });
         }
@@ -665,7 +668,7 @@ app.delete('/api/admin/tutors/:id', authenticateToken, async (req, res) => {
 
         const isMatch = secretMatches(deletePassword, process.env.DELETE_PASSWORD);
         if (!isMatch) {
-            return res.status(401).json({ error: 'Invalid delete password' });
+            return res.status(400).json({ error: 'Invalid delete password' });
         }
 
         const result = await pool.query('DELETE FROM tutors WHERE id = $1 RETURNING *', [id]);

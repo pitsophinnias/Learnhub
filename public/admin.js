@@ -188,12 +188,12 @@ document.addEventListener('DOMContentLoaded', () => {
             contacts.forEach(contact => {
                 const row = document.createElement('tr');
                 row.innerHTML = `
-                    <td>${contact.name}</td>
-                    <td>${contact.number}</td>
-                    <td>${contact.message.length > 50 ? contact.message.substring(0, 50) + '…' : contact.message}</td>
+                    <td>${escapeText(contact.name)}</td>
+                    <td>${escapeText(contact.number)}</td>
+                    <td>${escapeText(contact.message.length > 50 ? contact.message.substring(0, 50) + '…' : contact.message)}</td>
                     <td>${new Date(contact.created_at).toLocaleString()}</td>
                     <td>
-                        <button class="delete-btn" data-type="contact" data-id="${contact.number}" style="padding:5px 10px;">
+                        <button class="delete-btn" data-type="contact" data-id="${contact.id}" style="padding:5px 10px;">
                             <i class="fas fa-trash"></i> Delete
                         </button>
                     </td>`;
