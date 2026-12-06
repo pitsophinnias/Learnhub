@@ -1,0 +1,460 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Study Plans – LearnHub</title>
+    <link rel="stylesheet" href="styles.css">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800&family=Poppins:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+</head>
+<body>
+
+<nav class="dash-nav">
+    <div class="nav-inner">
+        <a href="student_dashboard.html" class="nav-brand">
+            <div class="brand-dot" style="background:linear-gradient(135deg,#0369A1,#0EA5E9);">
+                <i class="fas fa-calendar-check"></i>
+            </div>
+            <span>Study Plans</span>
+        </a>
+        <div class="nav-right">
+            <div class="points-badge">
+                <i class="fas fa-star"></i>
+                <span id="navPoints">0</span> pts
+            </div>
+            <div class="nav-avatar" id="navAvatar">?</div>
+            <a href="student_dashboard.html" class="nav-logout">
+                <i class="fas fa-arrow-left"></i> Dashboard
+            </a>
+        </div>
+    </div>
+</nav>
+
+<div class="sp-tab-bar">
+    <div class="sp-tab-inner">
+        <button class="sp-top-tab active" id="tabMyPlans"  onclick="switchTab('myPlans')">
+            <i class="fas fa-layer-group"></i> My Plans
+        </button>
+        <button class="sp-top-tab" id="tabNewPlan"         onclick="switchTab('newPlan')">
+            <i class="fas fa-plus-circle"></i> New Study Plan
+        </button>
+        <button class="sp-top-tab" id="tabCalendar"        onclick="switchTab('calendar')">
+            <i class="fas fa-calendar-alt"></i> Master Calendar
+        </button>
+    </div>
+</div>
+
+<!-- MY PLANS -->
+<div class="sp-screen active" id="screenMyPlans">
+  <div class="sp-main">
+    <div id="freePlanSection" style="display:none;">
+      <div class="sp-hero">
+        <div class="sp-hero-icon"><i class="fas fa-calendar-check"></i></div>
+        <h1>Study Plans</h1>
+        <p>Get a personalised 2-week plan for one subject — free</p>
+      </div>
+      <div class="plan-tier-row">
+        <div class="tier-card free-tier">
+          <div class="tier-icon" style="background:var(--blue-light);color:var(--blue);"><i class="fas fa-star"></i></div>
+          <div class="tier-info"><h3>Free Plan</h3><p>1 subject · 2-week plan · View only</p></div>
+          <span class="tier-badge free-badge">FREE</span>
+        </div>
+        <div class="tier-card pro-tier">
+          <div class="tier-icon" style="background:var(--purple-light);color:var(--purple);"><i class="fas fa-crown"></i></div>
+          <div class="tier-info"><h3>Pro Plan</h3><p>Multiple subjects · Personalised · Quizzes · Calendar · 20 pts/plan</p></div>
+          <span class="tier-badge pro-badge" id="proTierBadge">LOCKED</span>
+        </div>
+      </div>
+      <div id="freePlanList"></div>
+      <div id="freePickerSection">
+        <div class="sp-section-title"><i class="fas fa-book"></i> Choose Your Subject</div>
+        <div class="subject-picker-grid" id="freeSubjectGrid"></div>
+        <div style="text-align:center;margin-top:24px;">
+          <button class="btn-create-plan" id="btnCreateFreePlan" disabled onclick="createFreePlan()">
+            <i class="fas fa-magic"></i> Generate My Study Plan
+          </button>
+          <p class="picker-hint" id="freePickerHint">Select a subject above to continue</p>
+        </div>
+      </div>
+    </div>
+    <div id="proPlanSection" style="display:none;">
+      <div class="pro-plans-header">
+        <div>
+          <h2 class="pro-section-heading"><i class="fas fa-layer-group"></i> My Study Plans</h2>
+          <p class="pro-section-sub">Each plan is independent — they never clash with each other</p>
+        </div>
+        <button class="btn-new-plan" onclick="switchTab('newPlan')"><i class="fas fa-plus"></i> New Plan</button>
+      </div>
+      <div id="proPlanGrid" class="pro-plan-grid"></div>
+      <div id="noProPlansMsg" class="no-plans-msg" style="display:none;">
+        <i class="fas fa-calendar-plus"></i>
+        <p>No plans yet. Go to <strong>New Study Plan</strong> to generate your first one.</p>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- PLAN DETAIL -->
+<div class="sp-screen" id="screenPlanDetail">
+  <div class="sp-main">
+    <div class="plan-header-bar">
+      <div class="plan-header-left">
+        <button class="btn-back-plans" onclick="backToMyPlans()"><i class="fas fa-arrow-left"></i> Back</button>
+        <div>
+          <h2 id="planTitle">Plan</h2>
+          <p class="plan-subtitle" id="planSubtitle"></p>
+        </div>
+      </div>
+      <div class="plan-header-right" id="planHeaderRight">
+        <div class="plan-progress-ring">
+          <svg viewBox="0 0 60 60">
+            <circle class="pr-bg"   cx="30" cy="30" r="24"/>
+            <circle class="pr-fill" id="prFill" cx="30" cy="30" r="24"/>
+          </svg>
+          <div class="pr-label" id="prLabel">0%</div>
+        </div>
+        <div class="plan-header-stats">
+          <div class="phs-item"><span class="phs-val" id="phsDone">0</span><span class="phs-lbl">Done</span></div>
+          <div class="phs-item"><span class="phs-val" id="phsTotal">0</span><span class="phs-lbl">Total</span></div>
+          <div class="phs-item"><span class="phs-val" id="phsStreak">0</span><span class="phs-lbl">Streak</span></div>
+        </div>
+      </div>
+    </div>
+    <div class="marks-panel" id="marksPanel" style="display:none;">
+      <div class="marks-panel-inner">
+        <i class="fas fa-chart-line" style="color:var(--green);"></i>
+        <span>Log a test score:</span>
+        <input type="number" id="marksInput" min="0" max="100" placeholder="e.g. 72" class="marks-input">
+        <span class="marks-unit">%</span>
+        <button class="btn-save-mark" onclick="saveMark()">Save</button>
+        <span class="marks-saved" id="marksSaved" style="display:none;"><i class="fas fa-check-circle"></i> Saved!</span>
+      </div>
+    </div>
+    <div class="checkin-alert" id="checkinAlert" style="display:none;">
+      <div class="checkin-alert-inner">
+        <i class="fas fa-bolt"></i>
+        <div><strong>Time for your check-in quiz!</strong><span id="checkinAlertSub"></span></div>
+        <button class="btn-take-quiz" onclick="openCheckinQuiz()">Take Quiz</button>
+      </div>
+    </div>
+    <div class="arena-suggestion" id="arenaSuggestion" style="display:none;">
+      <i class="fas fa-gamepad"></i>
+      <span>Boost your score — try the <strong id="arenaSuggestSubject"></strong> quiz in Exam Arena!</span>
+      <a href="exam_arena.html" class="btn-arena-suggest">Play Now ⚡</a>
+    </div>
+    <div class="week-tabs" id="weekTabs"></div>
+    <div class="days-grid" id="daysGrid"></div>
+  </div>
+</div>
+
+<!-- NEW PLAN -->
+<div class="sp-screen" id="screenNewPlan">
+  <div class="sp-main">
+    <div id="freeNewPlanMsg" style="display:none;">
+      <div class="sp-hero" style="margin-bottom:24px;">
+        <div class="sp-hero-icon" style="background:linear-gradient(135deg,#F59E0B,#D97706);"><i class="fas fa-crown"></i></div>
+        <h1>Pro Feature</h1>
+        <p>Activate the Core Bundle to generate multiple personalised study plans</p>
+      </div>
+      <div style="text-align:center;">
+        <button class="btn-create-plan" onclick="document.getElementById('bundleModal').classList.add('open')">
+          <i class="fas fa-lock-open"></i> Activate Core Bundle
+        </button>
+      </div>
+    </div>
+    <div id="proNewPlanForm" style="display:none;">
+      <div class="step-indicator" id="stepIndicator">
+        <div class="step-dot active" data-step="1"><span>1</span><small>Profile</small></div>
+        <div class="step-line"></div>
+        <div class="step-dot" data-step="2"><span>2</span><small>Subject</small></div>
+        <div class="step-line"></div>
+        <div class="step-dot" data-step="3"><span>3</span><small>Generate</small></div>
+      </div>
+
+      <!-- STEP 1 -->
+      <div class="intake-step" id="intakeStep1">
+        <h2 class="intake-heading">
+          <i class="fas fa-user-graduate"></i> Tell us about yourself
+          <span class="intake-sub">Filled once · saved to your profile · reused for all plans</span>
+        </h2>
+        <div class="intake-grid">
+          <div class="intake-group full-width">
+            <label>Which subjects do you study? <span class="req">*</span></label>
+            <div class="intake-subject-grid" id="intakeSubjectGrid"></div>
+          </div>
+          <div class="intake-group full-width">
+            <label>Extra-curricular activities <span class="hint">(sport, clubs, part-time work…)</span></label>
+            <input type="text" id="intakeExtras" placeholder="e.g. Football, school choir, weekend job" class="intake-input">
+          </div>
+          <div class="intake-group">
+            <label>Your main goal <span class="req">*</span></label>
+            <select id="intakeGoal" class="intake-select">
+              <option value="" disabled selected>Select your goal</option>
+              <option value="pass">Pass LGCSE (50%+)</option>
+              <option value="merit">Get merits (60–69%)</option>
+              <option value="distinction">Get distinctions (70%+)</option>
+              <option value="top3">Finish top 3 in class</option>
+              <option value="rewrite">Improve a rewrite grade</option>
+            </select>
+          </div>
+          <div class="intake-group">
+            <label>Your weakest subject</label>
+            <input type="text" id="intakeWeakest" placeholder="e.g. Mathematics" class="intake-input">
+          </div>
+          <div class="intake-group">
+            <label>Study hours at home <span class="req">*</span></label>
+            <select id="intakeHomeHours" class="intake-select">
+              <option value="" disabled selected>Select</option>
+              <option value="less1">Less than 1 hr/day</option>
+              <option value="1-2">1–2 hrs/day</option>
+              <option value="2-3">2–3 hrs/day</option>
+              <option value="3+">3+ hrs/day</option>
+            </select>
+          </div>
+          <div class="intake-group">
+            <label>Study hours at school</label>
+            <select id="intakeSchoolHours" class="intake-select">
+              <option value="" disabled selected>Select</option>
+              <option value="none">None</option>
+              <option value="less1">Less than 1 hr</option>
+              <option value="1-2">1–2 hrs</option>
+              <option value="2+">2+ hrs</option>
+            </select>
+          </div>
+          <div class="intake-group">
+            <label>Best time to study</label>
+            <select id="intakeBestTime" class="intake-select">
+              <option value="" disabled selected>Select</option>
+              <option value="morning">Early morning (5–7am)</option>
+              <option value="afterschool">After school (2–5pm)</option>
+              <option value="evening">Evening (6–9pm)</option>
+              <option value="night">Late night (9pm+)</option>
+              <option value="weekend">Weekends mainly</option>
+            </select>
+          </div>
+          <div class="intake-group">
+            <label>How you learn best</label>
+            <select id="intakeLearnStyle" class="intake-select">
+              <option value="" disabled selected>Select</option>
+              <option value="reading">Reading &amp; notes</option>
+              <option value="practice">Practice questions</option>
+              <option value="visual">Diagrams &amp; mind maps</option>
+              <option value="mixed">Mix of everything</option>
+            </select>
+          </div>
+          <div class="intake-group full-width">
+            <label>Recent test/quiz marks <span class="hint">(helps calibrate difficulty)</span></label>
+            <div id="marksEntryGrid" class="marks-entry-grid"></div>
+            <button class="btn-add-mark-row" onclick="addMarkRow()" type="button">
+              <i class="fas fa-plus"></i> Add subject mark
+            </button>
+          </div>
+          <div class="intake-group full-width">
+            <label>Anything else we should know?</label>
+            <textarea id="intakeNotes" class="intake-textarea" rows="3"
+              placeholder="e.g. learning difficulty, long school commute, writing supplementaries…"></textarea>
+          </div>
+        </div>
+        <div class="intake-actions">
+          <button class="btn-intake-next" onclick="saveProfileAndNext()">
+            Next — Choose Subject <i class="fas fa-arrow-right"></i>
+          </button>
+        </div>
+      </div>
+
+      <!-- STEP 2 -->
+      <div class="intake-step" id="intakeStep2" style="display:none;">
+        <h2 class="intake-heading">
+          <i class="fas fa-book"></i> Which subject is this plan for?
+          <span class="intake-sub">Each subject gets its own plan — they don't clash</span>
+        </h2>
+        <div class="subject-picker-grid" id="proSubjectGrid"></div>
+        <div class="intake-group" style="margin-top:20px;">
+          <label>Plan duration</label>
+          <div class="duration-row" id="durationRow"></div>
+        </div>
+        <div class="intake-group" style="margin-top:16px;">
+          <label>How aggressively do you need to improve?</label>
+          <div class="aggression-row">
+            <button class="aggression-btn selected" data-val="steady"    onclick="selectAggression(this)"><i class="fas fa-leaf" style="color:#10B981;"></i><span>Steady</span><small>Quiz every 7 days</small></button>
+            <button class="aggression-btn"           data-val="focused"   onclick="selectAggression(this)"><i class="fas fa-fire" style="color:#F59E0B;"></i><span>Focused</span><small>Quiz every 5 days</small></button>
+            <button class="aggression-btn"           data-val="intensive" onclick="selectAggression(this)"><i class="fas fa-bolt" style="color:#EF4444;"></i><span>Intensive</span><small>Quiz every 3 days</small></button>
+          </div>
+        </div>
+        <div class="intake-actions" style="justify-content:space-between;">
+          <button class="btn-intake-back" onclick="goToStep(1)"><i class="fas fa-arrow-left"></i> Back</button>
+          <button class="btn-intake-next" id="btnStep2Next" onclick="goToStep(3)" disabled>Preview Plan <i class="fas fa-arrow-right"></i></button>
+        </div>
+      </div>
+
+      <!-- STEP 3 -->
+      <div class="intake-step" id="intakeStep3" style="display:none;">
+        <h2 class="intake-heading">
+          <i class="fas fa-magic"></i> Your Plan Preview
+          <span class="intake-sub">Review before generating — 20 pts will be deducted</span>
+        </h2>
+        <div class="plan-preview-card" id="planPreviewCard"></div>
+        <div class="intake-actions" style="justify-content:space-between;margin-top:24px;">
+          <button class="btn-intake-back" onclick="goToStep(2)"><i class="fas fa-arrow-left"></i> Back</button>
+          <button class="btn-create-plan" id="btnGeneratePro" onclick="generateProPlan()">
+            <i class="fas fa-magic"></i> Generate Plan (–20 pts)
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- MASTER CALENDAR -->
+<div class="sp-screen" id="screenCalendar">
+  <div class="sp-main">
+    <h2 class="pro-section-heading" style="margin-bottom:4px;"><i class="fas fa-calendar-alt"></i> Master Calendar</h2>
+    <p class="pro-section-sub" style="margin-bottom:20px;">All your study sessions across all subjects in one view</p>
+    <div class="cal-legend" id="calLegend"></div>
+    <div class="cal-nav">
+      <button class="cal-nav-btn" onclick="changeCalMonth(-1)"><i class="fas fa-chevron-left"></i></button>
+      <span class="cal-month-label" id="calMonthLabel"></span>
+      <button class="cal-nav-btn" onclick="changeCalMonth(1)"><i class="fas fa-chevron-right"></i></button>
+    </div>
+    <div class="cal-grid">
+      <div class="cal-weekday">Mon</div><div class="cal-weekday">Tue</div><div class="cal-weekday">Wed</div>
+      <div class="cal-weekday">Thu</div><div class="cal-weekday">Fri</div><div class="cal-weekday">Sat</div>
+      <div class="cal-weekday">Sun</div>
+    </div>
+    <div class="cal-days-grid" id="calDaysGrid"></div>
+    <div id="noCalMsg" class="no-plans-msg" style="display:none;">
+      <i class="fas fa-calendar-plus"></i>
+      <p>Generate a Pro plan to see your sessions on the calendar.</p>
+    </div>
+  </div>
+</div>
+
+<!-- CHECK-IN QUIZ SCREEN -->
+<div class="sp-screen" id="screenQuiz">
+  <div class="sp-main">
+    <div class="quiz-wrap">
+      <div class="quiz-header">
+        <button class="btn-back-plans" onclick="closeQuiz()"><i class="fas fa-times"></i> Close</button>
+        <div class="game-meta">
+          <div class="meta-chip purple" id="quizSubjectChip"></div>
+          <div class="meta-chip"        id="quizQCounter">Q 1 of 5</div>
+        </div>
+        <div class="timer-ring" id="quizTimerRing">
+          <svg viewBox="0 0 70 70">
+            <circle class="ring-bg"   cx="35" cy="35" r="30"/>
+            <circle class="ring-fill" id="quizRingFill" cx="35" cy="35" r="30"/>
+          </svg>
+          <div class="timer-number" id="quizTimerNum">30</div>
+        </div>
+      </div>
+      <div class="progress-wrap" style="margin-bottom:20px;">
+        <div class="progress-bar" id="quizProgressBar" style="width:0%"></div>
+      </div>
+      <div class="question-card" id="quizCard">
+        <div class="q-number" id="quizQNum">Question 1 of 5</div>
+        <div class="q-text"   id="quizQText">Loading…</div>
+        <div class="options-grid" id="quizOptions"></div>
+      </div>
+      <div class="feedback-bar" id="quizFeedback"></div>
+      <div class="quiz-results" id="quizResults" style="display:none;">
+        <div class="results-trophy" id="quizTrophy">⭐</div>
+        <h2 id="quizResultTitle">Check-in Complete!</h2>
+        <p  id="quizResultSub"></p>
+        <div class="results-stats" style="margin:20px 0;">
+          <div class="result-stat"><div class="rs-value" id="qrCorrect">0/5</div><div class="rs-label">Correct</div></div>
+          <div class="result-stat"><div class="rs-value" id="qrScore">0</div><div class="rs-label">Score</div></div>
+          <div class="result-stat"><div class="rs-value" id="qrAdjust">—</div><div class="rs-label">Plan Update</div></div>
+        </div>
+        <p class="quiz-adjust-msg" id="quizAdjustMsg"></p>
+        <div style="display:flex;gap:12px;justify-content:center;flex-wrap:wrap;margin-top:20px;">
+          <button class="btn-play-again" onclick="closeQuiz()"><i class="fas fa-check"></i> Back to Plan</button>
+          <a href="exam_arena.html" class="btn-dashboard"><i class="fas fa-bolt"></i> Exam Arena</a>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- MISS REASON MODAL -->
+<div class="modal-overlay" id="missModal" onclick="closeMissModal(event)">
+  <div class="modal-box" style="max-width:380px;">
+    <div class="modal-icon" style="background:#FEF2F2;color:#EF4444;"><i class="fas fa-calendar-times"></i></div>
+    <h2>Why did you miss this session?</h2>
+    <p style="color:var(--muted);font-size:0.875rem;margin-bottom:16px;">This helps us adjust your plan. Be honest — it only helps you.</p>
+    <div class="miss-reasons">
+      <button class="miss-reason-btn" onclick="logMissReason('sick')">😷 I was sick</button>
+      <button class="miss-reason-btn" onclick="logMissReason('busy')">📚 Too much schoolwork</button>
+      <button class="miss-reason-btn" onclick="logMissReason('activity')">⚽ Extra-curricular activity</button>
+      <button class="miss-reason-btn" onclick="logMissReason('forgot')">😅 I forgot</button>
+      <button class="miss-reason-btn" onclick="logMissReason('family')">👨‍👩‍👧 Family commitment</button>
+      <button class="miss-reason-btn" onclick="logMissReason('other')">💬 Other reason</button>
+    </div>
+    <button class="btn-modal-secondary" style="width:100%;margin-top:12px;" onclick="closeMissModal()">Cancel</button>
+  </div>
+</div>
+
+
+<!-- QUIZ DUE MODAL -->
+<div class="modal-overlay" id="quizDueModal" onclick="if(event.target===this)closeQuizDueModal(false)">
+  <div class="modal-box" style="max-width:400px; text-align:center;">
+    <div class="modal-icon" style="background:#EDE9FE; color:#7C3AED; margin:0 auto 20px;">
+      <i class="fas fa-bolt"></i>
+    </div>
+    <h2>Check-in Quiz Ready! ⚡</h2>
+    <p style="color:var(--muted); font-size:0.875rem; line-height:1.6; margin-bottom:8px;">
+      You've completed <strong id="quizDueSessions">7</strong> sessions of your
+      <strong id="quizDueSubject">subject</strong> plan.
+    </p>
+    <p style="color:var(--muted); font-size:0.875rem; line-height:1.6; margin-bottom:20px;">
+      A quick quiz helps us check how well the material is sticking — and adjusts your plan if needed.
+    </p>
+    <div class="modal-actions">
+      <button class="btn-modal-primary" onclick="closeQuizDueModal(true)">
+        <i class="fas fa-bolt"></i> Take Quiz Now
+      </button>
+      <button class="btn-modal-secondary" onclick="closeQuizDueModal(false)">Remind me later</button>
+    </div>
+  </div>
+</div>
+
+<!-- BUNDLE MODAL -->
+<div class="modal-overlay" id="bundleModal" onclick="closeBundleModal(event)">
+  <div class="modal-box">
+    <div class="modal-icon" style="background:var(--amber-light);color:var(--amber);"><i class="fas fa-crown"></i></div>
+    <h2>Unlock Pro Study Plans</h2>
+    <p>Activate the Core Bundle to get personalised plans, check-in quizzes, the master calendar, and more.</p>
+    <ul class="bundle-perks">
+      <li><i class="fas fa-check-circle"></i> Multiple plans — one per subject, no clashes</li>
+      <li><i class="fas fa-check-circle"></i> Personalised intake form — built around your life</li>
+      <li><i class="fas fa-check-circle"></i> Tick sessions, log missed reasons, track streaks</li>
+      <li><i class="fas fa-check-circle"></i> Auto check-in quizzes that regenerate your plan</li>
+      <li><i class="fas fa-check-circle"></i> Master Calendar — all subjects in one view</li>
+      <li><i class="fas fa-check-circle"></i> +100 LearnHub Points on activation</li>
+    </ul>
+    <div class="modal-actions">
+      <button class="btn-modal-primary" onclick="activateBundleFromModal()"><i class="fas fa-lock-open"></i> Pay to Activate</button>
+      <button class="btn-modal-secondary" onclick="closeBundleModal()">Maybe Later</button>
+    </div>
+  </div>
+</div>
+
+<!-- NO POINTS MODAL -->
+<div class="modal-overlay" id="noPointsModal" onclick="closeNoPointsModal(event)">
+  <div class="modal-box" style="max-width:380px;">
+    <div class="modal-icon" style="background:#FEF2F2;color:#EF4444;"><i class="fas fa-coins"></i></div>
+    <h2>Not Enough Points</h2>
+    <p>Generating a Pro plan costs <strong>20 points</strong>. You currently have <strong id="noPointsCurrent">0</strong> points.</p>
+    <p style="margin-top:8px;font-size:0.875rem;color:var(--muted);">Earn points by playing Exam Arena games!</p>
+    <div class="modal-actions">
+      <a href="exam_arena.html" class="btn-modal-primary" style="text-decoration:none;display:flex;align-items:center;justify-content:center;gap:6px;"><i class="fas fa-bolt"></i> Play Exam Arena</a>
+      <button class="btn-modal-secondary" onclick="closeNoPointsModal()">Back</button>
+    </div>
+  </div>
+</div>
+
+<script src="auth.js"></script>
+<script src="ai_engine.js"></script>
+<script src="study_plans.js"></script>
+</body>
+</html>

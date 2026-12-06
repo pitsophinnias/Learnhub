@@ -407,7 +407,7 @@ function setupWebSocket() {
                 const payload = JSON.parse(atob(token.split('.')[1]));
                 ws.send(JSON.stringify({
                     type: 'admin_login',
-                    adminId: payload.id
+                    token: token
                 }));
             } catch (error) {
                 console.error('Error parsing token:', error);

@@ -1,5 +1,9 @@
 require('dotenv').config();
 
+if (!process.env.JWT_SECRET) {
+    throw new Error('JWT_SECRET is not set. Copy .env.example to .env and fill it in.');
+}
+
 const express = require('express');
 const { Pool } = require('pg');
 const cors = require('cors');
@@ -12,24 +16,44 @@ const jwt = require('jsonwebtoken');
 const nodemailer = require('nodemailer');
 const crypto = require('crypto');
 
+// Payment microservice router
+const paymentRoutes   = require('./payment-service/paymentRoutes');
+const RESOURCE_PRICES = require('./payment-service/catalogue');
+const studyPlanRoutes = require('./study_plan_routes');
+// Solution requests router
+const solutionRoutes  = require('./payment-service/solutionRoutes');
+// AI question generation proxy (HuggingFace — avoids browser CORS)
+const aiRoutes        = require('./ai_routes');
+
 const app = express();
 const PORT = process.env.PORT || 3000;
 
-const JWT_SECRET = process.env.JWT_SECRET || 'REDACTED';
-const DELETE_PASSWORD_HASH = '$2b$10$9k3Qz8J8k2j3m4n5p6q7r8s9t0u1v2w3x4y5z6a7b8c9d0e1f2g3'; // Hashed "phinnyonly"
+const JWT_SECRET = process.env.JWT_SECRET;
+
+// Compare a typed secret with one from .env. An unset value never matches.
+function secretMatches(given, expected) {
+    if (!expected || typeof given !== 'string') return false;
+    const digest = v => crypto.createHash('sha256').update(v).digest();
+    return crypto.timingSafeEqual(digest(given), digest(expected));
+}
 
 // Middleware
 app.use(cors());
 app.use(bodyParser.json());
-app.use('/images', express.static(path.join(__dirname, 'images')));
-app.use(express.static(path.join(__dirname, '.')));
+// Only public/ is served. Uploads go through authenticated routes.
+app.use(express.static(path.join(__dirname, 'public')));
 
-// Authentication middleware
+// ==============================================
+// AUTHENTICATION MIDDLEWARE
+// ==============================================
+
+// Admin auth middleware
 const authenticateToken = (req, res, next) => {
     const token = req.headers['authorization']?.split(' ')[1];
     if (!token) return res.status(401).json({ error: 'Access denied' });
     try {
         const decoded = jwt.verify(token, JWT_SECRET);
+        if (decoded.role !== 'admin') return res.status(403).json({ error: 'Admin access only' });
         req.user = decoded;
         next();
     } catch (error) {
@@ -38,11 +62,28 @@ const authenticateToken = (req, res, next) => {
     }
 };
 
-// PostgreSQL Connection
+// Student auth middleware
+const authenticateStudent = (req, res, next) => {
+    const token = req.headers['authorization']?.split(' ')[1];
+    if (!token) return res.status(401).json({ error: 'Access denied' });
+    try {
+        const decoded = jwt.verify(token, JWT_SECRET);
+        if (decoded.role !== 'student') return res.status(403).json({ error: 'Student access only' });
+        req.student = decoded;
+        next();
+    } catch (error) {
+        res.status(403).json({ error: 'Invalid token' });
+    }
+};
+
+// ==============================================
+// DATABASE
+// ==============================================
+
 const pool = new Pool({
     connectionString: process.env.DATABASE_URL,
-    ssl: process.env.NODE_ENV === 'production' 
-        ? { rejectUnauthorized: false } 
+    ssl: process.env.NODE_ENV === 'production'
+        ? { rejectUnauthorized: false }
         : false
 });
 
@@ -55,13 +96,15 @@ pool.connect((err, client, release) => {
     }
 });
 
-// Create HTTP server and WebSocket clients
+// ==============================================
+// WEBSOCKET
+// ==============================================
+
 const server = http.createServer(app);
 const wss = new WebSocket.Server({ server });
 
-// Map to store admin WebSocket connections by admin ID
 const adminClients = new Map();
-const clients = new Set(); // Store all clients for debugging
+const clients = new Set();
 
 wss.on('connection', (ws, req) => {
     console.log(`WebSocket client connected from ${req.socket.remoteAddress}:${req.socket.remotePort}`);
@@ -70,28 +113,30 @@ wss.on('connection', (ws, req) => {
     clients.add(ws);
 
     ws.on('message', (data) => {
-        const message = JSON.parse(data.toString());
-        if (message.type === 'admin_login' && message.adminId) {
-            ws.isAdmin = true;
-            ws.adminId = message.adminId;
-            adminClients.set(message.adminId, ws);
-            console.log(`Admin ${message.adminId} registered with WebSocket`);
+        let admin;
+        try {
+            const message = JSON.parse(data.toString());
+            if (message.type !== 'admin_login') return;
+            admin = jwt.verify(message.token, JWT_SECRET);
+        } catch (_) {
+            return;
         }
+        if (admin.role !== 'admin') return;
+        ws.isAdmin = true;
+        ws.adminId = admin.id;
+        adminClients.set(admin.id, ws);
+        console.log(`Admin ${admin.id} registered with WebSocket`);
     });
 
     ws.on('close', (code, reason) => {
         console.log(`WebSocket client disconnected: code=${code}, reason=${reason}`);
-        if (ws.isAdmin && ws.adminId) {
-            adminClients.delete(ws.adminId);
-        }
+        if (ws.isAdmin && ws.adminId) adminClients.delete(ws.adminId);
         clients.delete(ws);
     });
 
     ws.on('error', (error) => {
         console.error('WebSocket server error:', error);
-        if (ws.isAdmin && ws.adminId) {
-            adminClients.delete(ws.adminId);
-        }
+        if (ws.isAdmin && ws.adminId) adminClients.delete(ws.adminId);
         clients.delete(ws);
     });
 });
@@ -100,11 +145,10 @@ wss.on('error', (error) => {
     console.error('WebSocket server error:', error);
 });
 
-// Function to broadcast notifications to all admin clients
 function broadcastNotification(type, message = null) {
     console.log('Broadcasting notification:', type);
     let clientCount = 0;
-    
+
     const defaultMessages = {
         'booking': 'New booking',
         'booking_deleted': 'Booking deleted',
@@ -120,15 +164,17 @@ function broadcastNotification(type, message = null) {
         'subject_updated': 'Subject updated',
         'review_added': 'New review added',
         'review_updated': 'Review updated',
-        'review_deleted': 'Review deleted'
+        'review_deleted': 'Review deleted',
+        'payment_received': 'Payment received',
+        'bundle_activated': 'Bundle activated',
     };
-    
+
     const notification = {
         type: type,
         message: message || defaultMessages[type] || 'Notification',
         isBrowserNotification: true
     };
-    
+
     adminClients.forEach((ws, adminId) => {
         if (ws.readyState === WebSocket.OPEN) {
             try {
@@ -144,14 +190,32 @@ function broadcastNotification(type, message = null) {
 }
 
 // ==============================================
+// PAYMENT MICROSERVICE
+// ==============================================
+
+app.use('/api/payment',   paymentRoutes(pool, authenticateStudent, authenticateToken));
+app.use('/api/solutions', solutionRoutes(pool, authenticateStudent, authenticateToken));
+
+// ── AI Question Generation Proxy ──────────────────────────────────
+// Routes: POST /api/ai/generate  POST /api/ai/recommend  POST /api/ai/warmup
+// Calls HuggingFace server-side so the browser never hits CORS issues.
+// Students only: every call spends Hugging Face credits.
+app.use('/api/ai', authenticateStudent, aiRoutes);
+
+// Serve request images for admin viewing only (token-gated, no student access)
+app.use('/uploads/request-images', authenticateToken,
+    express.static(path.join(__dirname, 'uploads', 'request-images'))
+);
+// Solution files are NEVER served as static — admins see metadata only
+
+// ==============================================
 // ADMIN AUTHENTICATION ENDPOINTS
 // ==============================================
 
-// Verify delete password
-app.post('/api/verify-delete-password', async (req, res) => {
+app.post('/api/verify-delete-password', authenticateToken, async (req, res) => {
     try {
         const { password } = req.body;
-        const isMatch = await bcrypt.compare(password, DELETE_PASSWORD_HASH);
+        const isMatch = secretMatches(password, process.env.DELETE_PASSWORD);
         if (!isMatch) {
             return res.status(401).json({ error: 'Invalid delete password' });
         }
@@ -162,26 +226,26 @@ app.post('/api/verify-delete-password', async (req, res) => {
     }
 });
 
-// Admin Registration
 app.post('/api/admin/register', async (req, res) => {
     try {
-        const { tutorId, username, password } = req.body;
+        const { tutorId, username, password, setupCode } = req.body;
         console.log('Admin registration attempt:', { tutorId, username });
-        
+
+        if (!secretMatches(setupCode, process.env.ADMIN_SETUP_CODE)) {
+            return res.status(403).json({ error: 'Invalid setup code' });
+        }
+
         const tutorResult = await pool.query('SELECT id FROM tutors WHERE id = $1', [tutorId]);
         if (tutorResult.rows.length === 0) {
-            console.log('Tutor not found:', tutorId);
             return res.status(400).json({ error: 'Invalid tutor ID' });
         }
-        
+
         const existingUser = await pool.query('SELECT id FROM admin_users WHERE username = $1', [username]);
         if (existingUser.rows.length > 0) {
-            console.log('Username already exists:', username);
             return res.status(400).json({ error: 'Username already exists' });
         }
-        
-        const saltRounds = 10;
-        const passwordHash = await bcrypt.hash(password, saltRounds);
+
+        const passwordHash = await bcrypt.hash(password, 10);
 
         const result = await pool.query(
             'INSERT INTO admin_users (tutor_id, username, password_hash) VALUES ($1, $2, $3) RETURNING id, username',
@@ -196,7 +260,6 @@ app.post('/api/admin/register', async (req, res) => {
     }
 });
 
-// Admin Login
 app.post('/api/admin/login', async (req, res) => {
     try {
         const { username, password } = req.body;
@@ -206,17 +269,15 @@ app.post('/api/admin/login', async (req, res) => {
         const admin = result.rows[0];
 
         if (!admin) {
-            console.log('Admin not found:', username);
             return res.status(401).json({ error: 'Invalid username or password' });
         }
 
         const isMatch = await bcrypt.compare(password, admin.password_hash);
         if (!isMatch) {
-            console.log('Invalid password for:', username);
             return res.status(401).json({ error: 'Invalid username or password' });
         }
 
-        const token = jwt.sign({ id: admin.id, username: admin.username }, JWT_SECRET, { expiresIn: '1h' });
+        const token = jwt.sign({ id: admin.id, username: admin.username, role: 'admin' }, JWT_SECRET, { expiresIn: '1h' });
         console.log('Admin logged in:', username);
         res.status(200).json({ token });
     } catch (error) {
@@ -229,7 +290,6 @@ app.post('/api/admin/login', async (req, res) => {
 // PASSWORD RESET ENDPOINTS
 // ==============================================
 
-// Email transporter setup
 const transporter = nodemailer.createTransport({
     service: 'gmail',
     auth: {
@@ -238,7 +298,6 @@ const transporter = nodemailer.createTransport({
     }
 });
 
-// Request reset link
 app.post('/api/admin/forgot-password', async (req, res) => {
     try {
         const { username } = req.body;
@@ -251,7 +310,7 @@ app.post('/api/admin/forgot-password', async (req, res) => {
         console.log(`Forgot-password request for username: "${trimmedUsername}"`);
 
         const result = await pool.query(`
-            SELECT 
+            SELECT
                 au.id AS admin_id,
                 au.username,
                 t.email AS tutor_email
@@ -261,17 +320,14 @@ app.post('/api/admin/forgot-password', async (req, res) => {
         `, [trimmedUsername]);
 
         if (result.rows.length === 0 || !result.rows[0].tutor_email) {
-            console.log(`No user or no email found for: "${trimmedUsername}"`);
             return res.status(200).json({
                 message: 'If an account with that username exists, a reset link has been sent to the associated email.'
             });
         }
 
         const { admin_id, tutor_email } = result.rows[0];
-        console.log(`User found - ID: ${admin_id}, Email: ${tutor_email}`);
-
         const token = crypto.randomBytes(32).toString('hex');
-        const expiresAt = new Date(Date.now() + 60 * 60 * 1000); // 1 hour
+        const expiresAt = new Date(Date.now() + 60 * 60 * 1000);
 
         await pool.query(`
             INSERT INTO password_reset_tokens (admin_id, token, expires_at)
@@ -315,7 +371,6 @@ app.post('/api/admin/forgot-password', async (req, res) => {
     }
 });
 
-// Reset password with token
 app.post('/api/admin/reset-password', async (req, res) => {
     try {
         const { token, newPassword } = req.body;
@@ -328,8 +383,8 @@ app.post('/api/admin/reset-password', async (req, res) => {
         }
 
         const tokenResult = await pool.query(`
-            SELECT admin_id 
-            FROM password_reset_tokens 
+            SELECT admin_id
+            FROM password_reset_tokens
             WHERE token = $1 AND expires_at > NOW()
         `, [token]);
 
@@ -341,8 +396,8 @@ app.post('/api/admin/reset-password', async (req, res) => {
         const hashed = await bcrypt.hash(newPassword, 10);
 
         await pool.query(`
-            UPDATE admin_users 
-            SET password_hash = $1 
+            UPDATE admin_users
+            SET password_hash = $1
             WHERE id = $2
         `, [hashed, adminId]);
 
@@ -355,29 +410,10 @@ app.post('/api/admin/reset-password', async (req, res) => {
     }
 });
 
-// Test email endpoint
-app.get('/test-send-email', async (req, res) => {
-    try {
-        const info = await transporter.sendMail({
-            from: `"Test" <${process.env.EMAIL_USER}>`,
-            to: 'pitsophinnias@gmail.com',
-            subject: 'Test Email - LearnHub Local',
-            text: 'This is a manual test from your server.\nTime: ' + new Date().toISOString(),
-            html: '<h2>Test Email</h2><p>This is a manual test from your local server.</p><p>Time: ' + new Date().toISOString() + '</p>'
-        });
-        console.log('Test email sent - message ID:', info.messageId);
-        res.send('Test email sent! Check inbox/spam. Message ID: ' + info.messageId);
-    } catch (err) {
-        console.error('Test email failed:', err.message);
-        res.status(500).send('Failed: ' + err.message);
-    }
-});
-
 // ==============================================
 // CONTACT ENDPOINTS
 // ==============================================
 
-// Submit contact form
 app.post('/api/contact', async (req, res) => {
     try {
         const { name, number, message } = req.body;
@@ -395,11 +431,9 @@ app.post('/api/contact', async (req, res) => {
     }
 });
 
-// Get all contacts (Protected)
 app.get('/api/contacts', authenticateToken, async (req, res) => {
     try {
         const result = await pool.query('SELECT * FROM contacts ORDER BY created_at DESC');
-        console.log('Contacts found:', result.rows);
         res.status(200).json(result.rows);
     } catch (error) {
         console.error('Error fetching contacts:', error.message);
@@ -407,17 +441,13 @@ app.get('/api/contacts', authenticateToken, async (req, res) => {
     }
 });
 
-// Delete contact (Protected)
 app.delete('/api/contacts/:number', authenticateToken, async (req, res) => {
     try {
         const { number } = req.params;
-        console.log('Attempting to delete contact:', { number });
         const result = await pool.query('DELETE FROM contacts WHERE number = $1 RETURNING *', [number]);
         if (result.rows.length === 0) {
-            console.log('Contact not found:', number);
             return res.status(404).json({ error: 'Contact not found' });
         }
-        console.log('Contact deleted:', result.rows[0]);
         broadcastNotification('contact_deleted');
         res.status(200).json({ message: 'Contact deleted successfully' });
     } catch (error) {
@@ -430,73 +460,56 @@ app.delete('/api/contacts/:number', authenticateToken, async (req, res) => {
 // TUTOR ENDPOINTS
 // ==============================================
 
-// Get tutors by subject (public)
 app.get('/api/tutors/:subject', async (req, res) => {
     try {
         const subject = req.params.subject.toLowerCase();
-        console.log('Fetching tutors for subject:', subject);
-        
+
         const queryFromTutorSubjects = `
-            SELECT DISTINCT t.* 
+            SELECT DISTINCT t.*
             FROM tutors t
             JOIN tutor_subjects ts ON t.id = ts.tutor_id
             JOIN subjects s ON ts.subject_id = s.id
-            WHERE LOWER(s.name) = $1 
+            WHERE LOWER(s.name) = $1
               AND t.is_active = true
               AND s.is_available = true
             ORDER BY t.rating DESC
         `;
-        
-        const queryFromTutorsArray = `
-            SELECT DISTINCT t.* 
-            FROM tutors t
-            WHERE $1 = ANY(LOWER(t.subjects::text)::text[])
-              AND t.is_active = true
-            ORDER BY t.rating DESC
-        `;
-        
+
         const result1 = await pool.query(queryFromTutorSubjects, [subject]);
-        
+
         if (result1.rows.length === 0) {
-            console.log('No tutors found in tutor_subjects, checking tutors array...');
-            const result2 = await pool.query(queryFromTutorsArray, [subject]);
-            console.log(`Found ${result2.rows.length} tutors from array`);
-            return res.status(200).json(result2.rows);
-        }
-        
-        console.log(`Found ${result1.rows.length} tutors for subject: ${subject}`);
-        res.status(200).json(result1.rows);
-        
-    } catch (error) {
-        console.error('Error fetching tutors:', error.message);
-        
-        try {
-            const subject = req.params.subject.toLowerCase();
-            const fallbackResult = await pool.query(
-                'SELECT * FROM tutors WHERE $1 = ANY(LOWER(subjects::text)::text[]) AND is_active = true ORDER BY rating DESC',
+            const result2 = await pool.query(
+                'SELECT DISTINCT t.* FROM tutors t WHERE $1 = ANY(LOWER(t.subjects::text)::text[]) AND t.is_active = true ORDER BY t.rating DESC',
                 [subject]
             );
-            console.log(`Fallback found ${fallbackResult.rows.length} tutors`);
+            return res.status(200).json(result2.rows);
+        }
+
+        res.status(200).json(result1.rows);
+    } catch (error) {
+        console.error('Error fetching tutors:', error.message);
+        try {
+            const fallbackResult = await pool.query(
+                'SELECT * FROM tutors WHERE $1 = ANY(LOWER(subjects::text)::text[]) AND is_active = true ORDER BY rating DESC',
+                [req.params.subject.toLowerCase()]
+            );
             res.status(200).json(fallbackResult.rows);
         } catch (fallbackError) {
-            console.error('Fallback also failed:', fallbackError.message);
             res.status(500).json({ error: 'Error fetching tutors' });
         }
     }
 });
 
-// Get tutors by subject and level (public)
 app.get('/api/tutors/:level/:subject', async (req, res) => {
     try {
         const { level, subject } = req.params;
-        console.log(`Fetching ${level} tutors for subject:`, subject);
-        
+
         const query = `
-            SELECT DISTINCT t.* 
+            SELECT DISTINCT t.*
             FROM tutors t
             JOIN tutor_subjects ts ON t.id = ts.tutor_id
             JOIN subjects s ON ts.subject_id = s.id
-            WHERE LOWER(s.name) = $1 
+            WHERE LOWER(s.name) = $1
               AND t.is_active = true
               AND s.is_available = true
               AND (
@@ -505,37 +518,32 @@ app.get('/api/tutors/:level/:subject', async (req, res) => {
               )
             ORDER BY t.rating DESC
         `;
-        
+
         const result = await pool.query(query, [subject.toLowerCase(), level]);
-        
+
         if (result.rows.length === 0) {
-            // Fallback query for backward compatibility
-            const fallbackQuery = `
-                SELECT DISTINCT t.* 
-                FROM tutors t
-                WHERE $1 = ANY(LOWER(t.subjects::text)::text[])
-                  AND t.is_active = true
-                  AND (t.level = $2 OR t.level = 'both')
-                ORDER BY t.rating DESC
-            `;
-            const fallbackResult = await pool.query(fallbackQuery, [subject.toLowerCase(), level]);
+            const fallbackResult = await pool.query(
+                `SELECT DISTINCT t.* FROM tutors t
+                 WHERE $1 = ANY(LOWER(t.subjects::text)::text[])
+                   AND t.is_active = true
+                   AND (t.level = $2 OR t.level = 'both')
+                 ORDER BY t.rating DESC`,
+                [subject.toLowerCase(), level]
+            );
             return res.status(200).json(fallbackResult.rows);
         }
-        
-        console.log(`Found ${result.rows.length} ${level} tutors for ${subject}`);
+
         res.status(200).json(result.rows);
-        
     } catch (error) {
         console.error('Error fetching tutors:', error.message);
         res.status(500).json({ error: 'Error fetching tutors' });
     }
 });
 
-// Get active tutors (public)
 app.get('/api/tutors/active', async (req, res) => {
     try {
         const result = await pool.query(`
-            SELECT t.*, 
+            SELECT t.*,
                    ARRAY_AGG(DISTINCT s.name) as subject_names,
                    ARRAY_AGG(DISTINCT s.icon) as subject_icons
             FROM tutors t
@@ -552,14 +560,9 @@ app.get('/api/tutors/active', async (req, res) => {
     }
 });
 
-// Get all tutors for admin (Protected)
 app.get('/api/admin/tutors', authenticateToken, async (req, res) => {
     try {
-        console.log('Admin fetching all tutors...');
-        const result = await pool.query(
-            'SELECT * FROM tutors ORDER BY created_at DESC'
-        );
-        console.log(`Found ${result.rows.length} tutors`);
+        const result = await pool.query('SELECT * FROM tutors ORDER BY created_at DESC');
         res.status(200).json(result.rows);
     } catch (error) {
         console.error('Error fetching tutors for admin:', error.message);
@@ -567,87 +570,70 @@ app.get('/api/admin/tutors', authenticateToken, async (req, res) => {
     }
 });
 
-// Get tutors filtered by level (Protected)
 app.get('/api/admin/tutors-by-level', authenticateToken, async (req, res) => {
     try {
         const { level } = req.query;
-        
-        let query = 'SELECT * FROM tutors WHERE is_active = true';
+        let query = 'SELECT * FROM tutors WHERE is_active = true ORDER BY name';
         let params = [];
-        
+
         if (level === 'primary') {
             query = 'SELECT * FROM tutors WHERE (level = $1 OR level = $2) AND is_active = true ORDER BY name';
             params = ['primary', 'both'];
         } else if (level === 'high') {
             query = 'SELECT * FROM tutors WHERE (level = $1 OR level = $2) AND is_active = true ORDER BY name';
             params = ['high', 'both'];
-        } else {
-            query = 'SELECT * FROM tutors WHERE is_active = true ORDER BY name';
         }
-        
-        console.log(`Fetching tutors for level: ${level}`);
+
         const result = await pool.query(query, params);
-        
-        console.log(`Found ${result.rows.length} tutors`);
         res.status(200).json(result.rows);
-        
     } catch (error) {
         console.error('Error fetching tutors by level:', error.message);
         res.status(500).json({ error: 'Error fetching tutors' });
     }
 });
 
-// Add new tutor with level (Protected)
 app.post('/api/admin/tutors', authenticateToken, async (req, res) => {
     try {
         const { name, subjects, rating, experience, image, bio, level } = req.body;
-        console.log('Adding new tutor:', { name, subjects, rating, experience, level });
-        
+
         if (!level || !['primary', 'high', 'both'].includes(level)) {
             return res.status(400).json({ error: 'Invalid tutor level. Must be primary, high, or both' });
         }
-        
+
         let subjectsArray = subjects;
         if (Array.isArray(subjects)) {
             subjectsArray = `{${subjects.map(s => s.trim().toLowerCase()).join(',')}}`;
         } else if (typeof subjects === 'string') {
             subjectsArray = `{${subjects.split(',').map(s => s.trim().toLowerCase()).join(',')}}`;
         }
-        
+
         const result = await pool.query(
-            `INSERT INTO tutors (name, subjects, rating, experience, image, bio, is_active, level) 
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8) 
+            `INSERT INTO tutors (name, subjects, rating, experience, image, bio, is_active, level)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
              RETURNING *`,
             [name, subjectsArray, rating, experience, image, bio || '', true, level]
         );
-        
-        console.log('Tutor added successfully. ID:', result.rows[0].id);
+
         broadcastNotification('tutor_added');
-        
-        res.status(201).json({ 
-            message: 'Tutor added successfully', 
-            tutor: result.rows[0] 
-        });
-        
+        res.status(201).json({ message: 'Tutor added successfully', tutor: result.rows[0] });
     } catch (error) {
         console.error('Error adding tutor:', error.message);
         res.status(500).json({ error: 'Error adding tutor', details: error.message });
     }
 });
 
-// Update tutor with level (Protected)
 app.put('/api/admin/tutors/:id', authenticateToken, async (req, res) => {
     try {
         const { id } = req.params;
         const { name, subjects, rating, experience, image, bio, is_active, level } = req.body;
-        
+
         let subjectsArray = subjects;
         if (subjects && Array.isArray(subjects)) {
             subjectsArray = `{${subjects.map(s => s.trim().toLowerCase()).join(',')}}`;
         }
-        
+
         const result = await pool.query(
-            `UPDATE tutors 
+            `UPDATE tutors
              SET name = COALESCE($1, name),
                  subjects = COALESCE($2, subjects),
                  rating = COALESCE($3, rating),
@@ -656,65 +642,52 @@ app.put('/api/admin/tutors/:id', authenticateToken, async (req, res) => {
                  bio = COALESCE($6, bio),
                  is_active = COALESCE($7, is_active),
                  level = COALESCE($8, level)
-             WHERE id = $9 
+             WHERE id = $9
              RETURNING *`,
             [name, subjectsArray, rating, experience, image, bio, is_active, level, id]
         );
-        
+
         if (result.rows.length === 0) {
             return res.status(404).json({ error: 'Tutor not found' });
         }
-        
-        res.status(200).json({ 
-            message: 'Tutor updated successfully', 
-            tutor: result.rows[0] 
-        });
+
+        res.status(200).json({ message: 'Tutor updated successfully', tutor: result.rows[0] });
     } catch (error) {
         console.error('Error updating tutor:', error.message);
         res.status(500).json({ error: 'Error updating tutor' });
     }
 });
 
-// Delete tutor (Protected)
 app.delete('/api/admin/tutors/:id', authenticateToken, async (req, res) => {
     try {
         const { id } = req.params;
         const { deletePassword } = req.body;
-        
-        const isMatch = await bcrypt.compare(deletePassword, DELETE_PASSWORD_HASH);
+
+        const isMatch = secretMatches(deletePassword, process.env.DELETE_PASSWORD);
         if (!isMatch) {
             return res.status(401).json({ error: 'Invalid delete password' });
         }
-        
-        const result = await pool.query(
-            'DELETE FROM tutors WHERE id = $1 RETURNING *',
-            [id]
-        );
-        
+
+        const result = await pool.query('DELETE FROM tutors WHERE id = $1 RETURNING *', [id]);
+
         if (result.rows.length === 0) {
             return res.status(404).json({ error: 'Tutor not found' });
         }
-        
+
         broadcastNotification('tutor_deleted');
         res.status(200).json({ message: 'Tutor deleted successfully' });
-        
     } catch (error) {
         console.error('Error deleting tutor:', error.message);
         res.status(500).json({ error: 'Error deleting tutor' });
     }
 });
 
-// Sync tutor subjects (Protected)
 app.get('/api/admin/sync-tutor-subjects', authenticateToken, async (req, res) => {
     try {
-        console.log('Starting tutor subjects synchronization...');
-        
         const tutorsResult = await pool.query('SELECT id, subjects FROM tutors WHERE is_active = true');
         const tutors = tutorsResult.rows;
-        
-        let addedCount = 0;
-        let errorCount = 0;
-        
+        let addedCount = 0, errorCount = 0;
+
         for (const tutor of tutors) {
             if (tutor.subjects && Array.isArray(tutor.subjects) && tutor.subjects.length > 0) {
                 for (const subjectName of tutor.subjects) {
@@ -723,31 +696,21 @@ app.get('/api/admin/sync-tutor-subjects', authenticateToken, async (req, res) =>
                             'SELECT id FROM subjects WHERE LOWER(name) = $1 AND is_available = true',
                             [subjectName.toLowerCase()]
                         );
-                        
                         if (subjectResult.rows.length > 0) {
-                            const subjectId = subjectResult.rows[0].id;
-                            
                             await pool.query(
                                 'INSERT INTO tutor_subjects (tutor_id, subject_id) VALUES ($1, $2) ON CONFLICT (tutor_id, subject_id) DO NOTHING',
-                                [tutor.id, subjectId]
+                                [tutor.id, subjectResult.rows[0].id]
                             );
                             addedCount++;
                         }
                     } catch (error) {
                         errorCount++;
-                        console.error(`Error syncing subject ${subjectName} for tutor ${tutor.id}:`, error.message);
                     }
                 }
             }
         }
-        
-        console.log(`Sync completed: ${addedCount} assignments added, ${errorCount} errors`);
-        res.status(200).json({ 
-            message: 'Sync completed', 
-            added: addedCount, 
-            errors: errorCount 
-        });
-        
+
+        res.status(200).json({ message: 'Sync completed', added: addedCount, errors: errorCount });
     } catch (error) {
         console.error('Error syncing tutor subjects:', error.message);
         res.status(500).json({ error: 'Error syncing tutor subjects' });
@@ -758,11 +721,10 @@ app.get('/api/admin/sync-tutor-subjects', authenticateToken, async (req, res) =>
 // SUBJECT ENDPOINTS
 // ==============================================
 
-// Get all subjects (public)
 app.get('/api/subjects', async (req, res) => {
     try {
         const result = await pool.query(`
-            SELECT s.*, 
+            SELECT s.*,
                    COUNT(DISTINCT ts.tutor_id) as tutor_count
             FROM subjects s
             LEFT JOIN tutor_subjects ts ON s.id = ts.subject_id
@@ -777,16 +739,15 @@ app.get('/api/subjects', async (req, res) => {
     }
 });
 
-// Get primary school subjects (public)
 app.get('/api/primary/subjects', async (req, res) => {
     try {
         const result = await pool.query(`
-            SELECT s.*, 
+            SELECT s.*,
                    COUNT(DISTINCT ts.tutor_id) FILTER (WHERE t.level = 'primary' OR t.level = 'both') as tutor_count
             FROM subjects s
             LEFT JOIN tutor_subjects ts ON s.id = ts.subject_id
             LEFT JOIN tutors t ON ts.tutor_id = t.id AND t.is_active = TRUE
-            WHERE s.is_available = TRUE 
+            WHERE s.is_available = TRUE
               AND (s.level = 'primary' OR s.level = 'both')
             GROUP BY s.id
             ORDER BY s.name
@@ -798,16 +759,15 @@ app.get('/api/primary/subjects', async (req, res) => {
     }
 });
 
-// Get high school subjects (public)
 app.get('/api/high/subjects', async (req, res) => {
     try {
         const result = await pool.query(`
-            SELECT s.*, 
+            SELECT s.*,
                    COUNT(DISTINCT ts.tutor_id) FILTER (WHERE t.level = 'high' OR t.level = 'both') as tutor_count
             FROM subjects s
             LEFT JOIN tutor_subjects ts ON s.id = ts.subject_id
             LEFT JOIN tutors t ON ts.tutor_id = t.id AND t.is_active = TRUE
-            WHERE s.is_available = TRUE 
+            WHERE s.is_available = TRUE
               AND (s.level = 'high' OR s.level = 'both')
             GROUP BY s.id
             ORDER BY s.name
@@ -819,11 +779,10 @@ app.get('/api/high/subjects', async (req, res) => {
     }
 });
 
-// Get all subjects for admin (Protected)
 app.get('/api/admin/subjects', authenticateToken, async (req, res) => {
     try {
         const result = await pool.query(`
-            SELECT s.*, 
+            SELECT s.*,
                    COUNT(DISTINCT ts.tutor_id) as total_tutor_count,
                    COUNT(DISTINCT ts.tutor_id) FILTER (WHERE t.level = 'primary' OR t.level = 'both') as primary_tutor_count,
                    COUNT(DISTINCT ts.tutor_id) FILTER (WHERE t.level = 'high' OR t.level = 'both') as high_tutor_count,
@@ -835,12 +794,11 @@ app.get('/api/admin/subjects', authenticateToken, async (req, res) => {
             ORDER BY s.name
         `);
 
-        // Transform the result to include a single tutor_count for display
         const transformedRows = result.rows.map(row => ({
             ...row,
-            tutor_count: row.total_tutor_count // Keep this for backward compatibility
+            tutor_count: row.total_tutor_count
         }));
-        
+
         res.status(200).json(transformedRows);
     } catch (error) {
         console.error('Error fetching subjects for admin:', error.message);
@@ -848,11 +806,10 @@ app.get('/api/admin/subjects', authenticateToken, async (req, res) => {
     }
 });
 
-// Add new subject with level (Protected)
 app.post('/api/admin/subjects', authenticateToken, async (req, res) => {
     try {
         const { name, description, icon, level } = req.body;
-        
+
         if (!level || !['primary', 'high', 'both'].includes(level)) {
             return res.status(400).json({ error: 'Invalid subject level. Must be primary, high, or both' });
         }
@@ -861,12 +818,9 @@ app.post('/api/admin/subjects', authenticateToken, async (req, res) => {
             'INSERT INTO subjects (name, description, icon, level) VALUES ($1, $2, $3, $4) RETURNING *',
             [name, description, icon || 'fas fa-book', level]
         );
-        
+
         broadcastNotification('subject_added');
-        res.status(201).json({ 
-            message: 'Subject added successfully', 
-            subject: result.rows[0] 
-        });
+        res.status(201).json({ message: 'Subject added successfully', subject: result.rows[0] });
     } catch (error) {
         console.error('Error adding subject:', error.message);
         if (error.code === '23505') {
@@ -877,36 +831,32 @@ app.post('/api/admin/subjects', authenticateToken, async (req, res) => {
     }
 });
 
-// Update subject (Protected) - ADD THIS NEW ENDPOINT
 app.put('/api/admin/subjects/:subjectId', authenticateToken, async (req, res) => {
     try {
         const { subjectId } = req.params;
         const { name, description, icon, level } = req.body;
-        
+
         if (!level || !['primary', 'high', 'both'].includes(level)) {
             return res.status(400).json({ error: 'Invalid subject level. Must be primary, high, or both' });
         }
 
         const result = await pool.query(
-            `UPDATE subjects 
+            `UPDATE subjects
              SET name = COALESCE($1, name),
                  description = COALESCE($2, description),
                  icon = COALESCE($3, icon),
                  level = COALESCE($4, level)
-             WHERE id = $5 
+             WHERE id = $5
              RETURNING *`,
             [name, description, icon, level, subjectId]
         );
-        
+
         if (result.rows.length === 0) {
             return res.status(404).json({ error: 'Subject not found' });
         }
-        
+
         broadcastNotification('subject_updated');
-        res.status(200).json({ 
-            message: 'Subject updated successfully', 
-            subject: result.rows[0] 
-        });
+        res.status(200).json({ message: 'Subject updated successfully', subject: result.rows[0] });
     } catch (error) {
         console.error('Error updating subject:', error.message);
         if (error.code === '23505') {
@@ -917,25 +867,21 @@ app.put('/api/admin/subjects/:subjectId', authenticateToken, async (req, res) =>
     }
 });
 
-// Update subject status (Protected)
 app.put('/api/admin/subjects/:subjectId/status', authenticateToken, async (req, res) => {
     try {
         const { subjectId } = req.params;
         const { is_available } = req.body;
-        
+
         const result = await pool.query(
             'UPDATE subjects SET is_available = $1 WHERE id = $2 RETURNING *',
             [is_available, subjectId]
         );
-        
+
         if (result.rows.length === 0) {
             return res.status(404).json({ error: 'Subject not found' });
         }
-        
-        res.status(200).json({ 
-            message: 'Subject status updated successfully',
-            subject: result.rows[0]
-        });
+
+        res.status(200).json({ message: 'Subject status updated successfully', subject: result.rows[0] });
     } catch (error) {
         console.error('Error updating subject status:', error.message);
         res.status(500).json({ error: 'Error updating subject status' });
@@ -946,32 +892,27 @@ app.put('/api/admin/subjects/:subjectId/status', authenticateToken, async (req, 
 // TUTOR-SUBJECT ASSIGNMENT ENDPOINTS
 // ==============================================
 
-// Get tutors for a specific subject (public)
 app.get('/api/subjects/:subjectId/tutors', async (req, res) => {
     try {
         const { subjectId } = req.params;
-        
-        const subjectResult = await pool.query(
-            'SELECT level FROM subjects WHERE id = $1',
-            [subjectId]
-        );
-        
+
+        const subjectResult = await pool.query('SELECT level FROM subjects WHERE id = $1', [subjectId]);
         if (subjectResult.rows.length === 0) {
             return res.status(404).json({ error: 'Subject not found' });
         }
-        
+
         const subjectLevel = subjectResult.rows[0].level;
 
         const result = await pool.query(`
             SELECT t.*
             FROM tutors t
             JOIN tutor_subjects ts ON t.id = ts.tutor_id
-            WHERE ts.subject_id = $1 
+            WHERE ts.subject_id = $1
               AND t.is_active = TRUE
               AND (t.level = $2 OR t.level = 'both')
             ORDER BY t.rating DESC, t.name
         `, [subjectId, subjectLevel]);
-        
+
         res.status(200).json(result.rows);
     } catch (error) {
         console.error('Error fetching tutors for subject:', error.message);
@@ -979,7 +920,6 @@ app.get('/api/subjects/:subjectId/tutors', async (req, res) => {
     }
 });
 
-// Get assignments for a subject (Protected)
 app.get('/api/admin/subjects/:subjectId/tutors', authenticateToken, async (req, res) => {
     try {
         const { subjectId } = req.params;
@@ -997,108 +937,76 @@ app.get('/api/admin/subjects/:subjectId/tutors', authenticateToken, async (req, 
     }
 });
 
-// Assign tutor to subject with level validation (Protected)
 app.post('/api/admin/tutors/:tutorId/subjects/:subjectId', authenticateToken, async (req, res) => {
     try {
         const { tutorId, subjectId } = req.params;
-        
-        const tutorCheck = await pool.query(
-            'SELECT id, name, level, subjects FROM tutors WHERE id = $1',
-            [tutorId]
-        );
-        
+
+        const tutorCheck = await pool.query('SELECT id, name, level, subjects FROM tutors WHERE id = $1', [tutorId]);
         if (tutorCheck.rows.length === 0) {
             return res.status(404).json({ error: 'Tutor not found' });
         }
-        
         const tutor = tutorCheck.rows[0];
 
-        const subjectCheck = await pool.query(
-            'SELECT id, name, level FROM subjects WHERE id = $1',
-            [subjectId]
-        );
-        
+        const subjectCheck = await pool.query('SELECT id, name, level FROM subjects WHERE id = $1', [subjectId]);
         if (subjectCheck.rows.length === 0) {
             return res.status(404).json({ error: 'Subject not found' });
         }
-        
         const subject = subjectCheck.rows[0];
 
-        // Level validation logic:
-        // - If subject level is 'both', any tutor level works
-        // - If tutor level is 'both', any subject level works
-        // - Otherwise, levels must match
-        const isValidAssignment = 
-            subject.level === 'both' || 
-            tutor.level === 'both' || 
+        const isValidAssignment =
+            subject.level === 'both' ||
+            tutor.level === 'both' ||
             tutor.level === subject.level;
-        
+
         if (!isValidAssignment) {
-            return res.status(400).json({ 
-                error: `Level mismatch: ${tutor.name} is a ${tutor.level} level tutor but ${subject.name} is a ${subject.level} level subject` 
+            return res.status(400).json({
+                error: `Level mismatch: ${tutor.name} is a ${tutor.level} level tutor but ${subject.name} is a ${subject.level} level subject`
             });
         }
-        
+
         await pool.query(
             'INSERT INTO tutor_subjects (tutor_id, subject_id) VALUES ($1, $2) ON CONFLICT (tutor_id, subject_id) DO NOTHING',
             [tutorId, subjectId]
         );
 
-        // Update tutor's subjects array
-        let updatedSubjects = [];
-        if (tutor.subjects && Array.isArray(tutor.subjects)) {
-            if (!tutor.subjects.includes(subject.name.toLowerCase())) {
-                updatedSubjects = [...tutor.subjects, subject.name.toLowerCase()];
-            } else {
-                updatedSubjects = tutor.subjects;
-            }
-        } else {
-            updatedSubjects = [subject.name.toLowerCase()];
-        }
+        let updatedSubjects = tutor.subjects && Array.isArray(tutor.subjects)
+            ? (tutor.subjects.includes(subject.name.toLowerCase())
+                ? tutor.subjects
+                : [...tutor.subjects, subject.name.toLowerCase()])
+            : [subject.name.toLowerCase()];
 
-        await pool.query(
-            'UPDATE tutors SET subjects = $1 WHERE id = $2',
-            [updatedSubjects, tutorId]
-        );
-        
-        console.log(`Tutor ${tutor.name} (${tutor.level}) assigned to subject ${subject.name} (${subject.level})`);
-        
-        res.status(201).json({ 
+        await pool.query('UPDATE tutors SET subjects = $1 WHERE id = $2', [updatedSubjects, tutorId]);
+
+        res.status(201).json({
             message: 'Tutor assigned to subject successfully',
             tutor: { id: tutor.id, name: tutor.name, level: tutor.level },
             subject: { id: subject.id, name: subject.name, level: subject.level }
         });
-        
     } catch (error) {
         console.error('Error assigning tutor to subject:', error.message);
         res.status(500).json({ error: 'Error assigning tutor to subject' });
     }
 });
 
-// Remove tutor from subject (Protected)
 app.delete('/api/admin/tutors/:tutorId/subjects/:subjectId', authenticateToken, async (req, res) => {
     try {
         const { tutorId, subjectId } = req.params;
-        
         const result = await pool.query(
             'DELETE FROM tutor_subjects WHERE tutor_id = $1 AND subject_id = $2 RETURNING *',
             [tutorId, subjectId]
         );
-        
+
         if (result.rows.length === 0) {
             return res.status(404).json({ error: 'Assignment not found' });
         }
-        
-        res.status(200).json({ 
-            message: 'Tutor removed from subject successfully' 
-        });
+
+        res.status(200).json({ message: 'Tutor removed from subject successfully' });
     } catch (error) {
         console.error('Error removing tutor from subject:', error.message);
         res.status(500).json({ error: 'Error removing tutor from subject' });
     }
 });
 
-// Clear all assignments for a subject (Protected)
 app.delete('/api/admin/subjects/:subjectId/assignments', authenticateToken, async (req, res) => {
     try {
         const { subjectId } = req.params;
@@ -1106,10 +1014,7 @@ app.delete('/api/admin/subjects/:subjectId/assignments', authenticateToken, asyn
             'DELETE FROM tutor_subjects WHERE subject_id = $1 RETURNING *',
             [subjectId]
         );
-        res.status(200).json({ 
-            message: 'Assignments cleared successfully',
-            count: result.rows.length
-        });
+        res.status(200).json({ message: 'Assignments cleared successfully', count: result.rows.length });
     } catch (error) {
         console.error('Error clearing assignments:', error.message);
         res.status(500).json({ error: 'Error clearing assignments' });
@@ -1120,18 +1025,36 @@ app.delete('/api/admin/subjects/:subjectId/assignments', authenticateToken, asyn
 // BOOKING ENDPOINTS
 // ==============================================
 
-// Create booking with level
+// The student's id if a valid student login came with the request. Anyone else,
+// including an expired login, books as a visitor.
+function optionalStudentId(req) {
+    try {
+        const decoded = jwt.verify(req.headers['authorization']?.split(' ')[1], JWT_SECRET);
+        return decoded.role === 'student' ? decoded.id : null;
+    } catch (_) {
+        return null;
+    }
+}
+
 app.post('/api/bookings', async (req, res) => {
     try {
         const { tutorId, subject, userNumber, schedule, level } = req.body;
-        console.log('Received booking:', { tutorId, subject, userNumber, schedule, level });
-        
+        const phone = String(userNumber || '').replace(/[\s-]/g, '');
+        if (!/^\+?\d{8,15}$/.test(phone)) {
+            return res.status(400).json({ error: 'Please enter a valid phone number' });
+        }
+        if (!(new Date(schedule) > new Date())) {
+            return res.status(400).json({ error: 'Please choose a date and time in the future' });
+        }
+        if (!Number.isInteger(Number(tutorId)) || typeof subject !== 'string' ||
+            !subject.trim() || subject.length > 50) {
+            return res.status(400).json({ error: 'Please select a tutor and subject' });
+        }
         const result = await pool.query(
-            'INSERT INTO bookings (tutor_id, subject, user_number, schedule, tutor_level) VALUES ($1, $2, $3, $4, $5) RETURNING *',
-            [tutorId, subject, userNumber, schedule, level || 'high']
+            `INSERT INTO bookings (tutor_id, subject, user_number, schedule, tutor_level, student_id)
+             VALUES ($1, $2, $3, $4, $5, (SELECT id FROM students WHERE id = $6)) RETURNING *`,
+            [tutorId, subject, phone, schedule, level || 'high', optionalStudentId(req)]
         );
-        
-        console.log('Booking created:', result.rows[0]);
         broadcastNotification('booking');
         res.status(200).json({ message: 'Booking created successfully', data: result.rows[0] });
     } catch (error) {
@@ -1140,13 +1063,30 @@ app.post('/api/bookings', async (req, res) => {
     }
 });
 
-// Get all bookings (Protected)
+app.get('/api/student/bookings', authenticateStudent, async (req, res) => {
+    try {
+        const result = await pool.query(
+            `SELECT b.id, b.subject, b.schedule, t.name AS tutor_name
+             FROM bookings b LEFT JOIN tutors t ON t.id = b.tutor_id
+             WHERE b.student_id = $1 ORDER BY b.schedule DESC LIMIT 20`,
+            [req.student.id]
+        );
+        res.json(result.rows);
+    } catch (error) {
+        console.error('Error fetching student bookings:', error.message);
+        res.status(500).json({ error: 'Error fetching bookings' });
+    }
+});
+
 app.get('/api/bookings', authenticateToken, async (req, res) => {
     try {
         const result = await pool.query(
-            'SELECT b.*, t.name AS tutor_name FROM bookings b LEFT JOIN tutors t ON b.tutor_id = t.id ORDER BY b.created_at DESC'
+            `SELECT b.*, t.name AS tutor_name, s.full_name AS student_name
+             FROM bookings b
+             LEFT JOIN tutors t ON b.tutor_id = t.id
+             LEFT JOIN students s ON s.id = b.student_id
+             ORDER BY b.created_at DESC`
         );
-        console.log('Bookings found:', result.rows);
         res.status(200).json(result.rows || []);
     } catch (error) {
         console.error('Error fetching bookings:', error.message);
@@ -1154,15 +1094,15 @@ app.get('/api/bookings', authenticateToken, async (req, res) => {
     }
 });
 
-// Get bookings by level (Protected)
 app.get('/api/admin/bookings/:level', authenticateToken, async (req, res) => {
     try {
         const { level } = req.params;
         const result = await pool.query(
-            `SELECT b.*, t.name AS tutor_name 
-             FROM bookings b 
-             LEFT JOIN tutors t ON b.tutor_id = t.id 
-             WHERE b.tutor_level = $1 
+            `SELECT b.*, t.name AS tutor_name, s.full_name AS student_name
+             FROM bookings b
+             LEFT JOIN tutors t ON b.tutor_id = t.id
+             LEFT JOIN students s ON s.id = b.student_id
+             WHERE b.tutor_level = $1
              ORDER BY b.created_at DESC`,
             [level]
         );
@@ -1173,17 +1113,13 @@ app.get('/api/admin/bookings/:level', authenticateToken, async (req, res) => {
     }
 });
 
-// Delete booking (Protected)
 app.delete('/api/bookings/:id', authenticateToken, async (req, res) => {
     try {
         const { id } = req.params;
-        console.log('Attempting to delete booking:', { id });
         const result = await pool.query('DELETE FROM bookings WHERE id = $1 RETURNING *', [id]);
         if (result.rows.length === 0) {
-            console.log('Booking not found:', id);
             return res.status(404).json({ error: 'Booking not found' });
         }
-        console.log('Booking deleted:', result.rows[0]);
         broadcastNotification('booking_deleted');
         res.status(200).json({ message: 'Booking deleted successfully' });
     } catch (error) {
@@ -1196,7 +1132,6 @@ app.delete('/api/bookings/:id', authenticateToken, async (req, res) => {
 // ANNOUNCEMENT ENDPOINTS
 // ==============================================
 
-// Get all announcements (public)
 app.get('/api/announcements', async (req, res) => {
     try {
         const result = await pool.query(
@@ -1209,68 +1144,54 @@ app.get('/api/announcements', async (req, res) => {
     }
 });
 
-// Create announcement (Protected)
 app.post('/api/announcements', authenticateToken, async (req, res) => {
     try {
         const { title, content } = req.body;
         const created_by = req.user.id;
-        
+
         const result = await pool.query(
             'INSERT INTO announcements (title, content, created_by) VALUES ($1, $2, $3) RETURNING *',
             [title, content, created_by]
         );
-        
+
         broadcastNotification('announcement');
-        
-        res.status(201).json({ 
-            message: 'Announcement created successfully', 
-            announcement: result.rows[0] 
-        });
+        res.status(201).json({ message: 'Announcement created successfully', announcement: result.rows[0] });
     } catch (error) {
         console.error('Error creating announcement:', error.message);
         res.status(500).json({ error: 'Error creating announcement' });
     }
 });
 
-// Update announcement (Protected)
 app.put('/api/announcements/:id', authenticateToken, async (req, res) => {
     try {
         const { id } = req.params;
         const { title, content } = req.body;
-        
+
         const result = await pool.query(
             'UPDATE announcements SET title = $1, content = $2, updated_at = CURRENT_TIMESTAMP WHERE id = $3 RETURNING *',
             [title, content, id]
         );
-        
+
         if (result.rows.length === 0) {
             return res.status(404).json({ error: 'Announcement not found' });
         }
-        
-        res.status(200).json({ 
-            message: 'Announcement updated successfully', 
-            announcement: result.rows[0] 
-        });
+
+        res.status(200).json({ message: 'Announcement updated successfully', announcement: result.rows[0] });
     } catch (error) {
         console.error('Error updating announcement:', error.message);
         res.status(500).json({ error: 'Error updating announcement' });
     }
 });
 
-// Delete announcement (Protected)
 app.delete('/api/announcements/:id', authenticateToken, async (req, res) => {
     try {
         const { id } = req.params;
-        
-        const result = await pool.query(
-            'DELETE FROM announcements WHERE id = $1 RETURNING *',
-            [id]
-        );
-        
+        const result = await pool.query('DELETE FROM announcements WHERE id = $1 RETURNING *', [id]);
+
         if (result.rows.length === 0) {
             return res.status(404).json({ error: 'Announcement not found' });
         }
-        
+
         broadcastNotification('announcement_deleted');
         res.status(200).json({ message: 'Announcement deleted successfully' });
     } catch (error) {
@@ -1283,169 +1204,141 @@ app.delete('/api/announcements/:id', authenticateToken, async (req, res) => {
 // ARCHIVE ENDPOINTS
 // ==============================================
 
-// Archive old bookings
 app.post('/api/admin/archive-old-bookings', authenticateToken, async (req, res) => {
     try {
         const { days = 7 } = req.body;
-        console.log(`Archiving bookings older than ${days} days...`);
-        
         const client = await pool.connect();
         try {
             await client.query('BEGIN');
-            
+
             const oldBookings = await client.query(
-                `SELECT * FROM bookings 
-                 WHERE created_at < NOW() - INTERVAL '${days} days'`
+                'SELECT * FROM bookings WHERE created_at < NOW() - make_interval(days => $1::int)',
+                [days]
             );
-            
+
             if (oldBookings.rows.length === 0) {
                 await client.query('COMMIT');
-                return res.status(200).json({ 
-                    message: 'No bookings to archive', 
-                    archived: 0 
-                });
+                return res.status(200).json({ message: 'No bookings to archive', archived: 0 });
             }
-            
+
             for (const booking of oldBookings.rows) {
                 await client.query(
-                    `INSERT INTO bookings_archive 
-                     (tutor_id, subject, user_number, schedule, created_at, original_id)
-                     VALUES ($1, $2, $3, $4, $5, $6)`,
-                    [booking.tutor_id, booking.subject, booking.user_number, 
-                     booking.schedule, booking.created_at, booking.id]
+                    `INSERT INTO bookings_archive
+                     (tutor_id, subject, user_number, schedule, created_at, original_id, student_id)
+                     VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+                    [booking.tutor_id, booking.subject, booking.user_number,
+                     booking.schedule, booking.created_at, booking.id, booking.student_id]
                 );
-                
                 await client.query('DELETE FROM bookings WHERE id = $1', [booking.id]);
             }
-            
+
             await client.query('COMMIT');
-            
             broadcastNotification('bookings_archived');
-            
-            console.log(`Archived ${oldBookings.rows.length} old bookings`);
-            res.status(200).json({ 
-                message: 'Old bookings archived successfully', 
-                archived: oldBookings.rows.length 
-            });
-            
+            res.status(200).json({ message: 'Old bookings archived successfully', archived: oldBookings.rows.length });
         } catch (error) {
             await client.query('ROLLBACK');
             throw error;
         } finally {
             client.release();
         }
-        
     } catch (error) {
         console.error('Error archiving bookings:', error.message);
         res.status(500).json({ error: 'Error archiving bookings' });
     }
 });
 
-// Get archived bookings (protected)
+app.delete('/api/admin/clear-old-archives', authenticateToken, async (req, res) => {
+    try {
+        const days = Number(req.body.olderThanDays);
+        if (!Number.isInteger(days) || days < 1) {
+            return res.status(400).json({ error: 'olderThanDays must be a whole number of 1 or more' });
+        }
+        const result = await pool.query(
+            'DELETE FROM bookings_archive WHERE archived_at < NOW() - make_interval(days => $1::int)',
+            [days]
+        );
+        res.json({ deleted: result.rowCount });
+    } catch (error) {
+        console.error('Error clearing archives:', error.message);
+        res.status(500).json({ error: 'Error clearing archives' });
+    }
+});
+
 app.get('/api/admin/archived-bookings', authenticateToken, async (req, res) => {
     try {
         const { page = 1, limit = 20 } = req.query;
         const offset = (page - 1) * limit;
-        
+
         const countResult = await pool.query('SELECT COUNT(*) FROM bookings_archive');
         const total = parseInt(countResult.rows[0].count);
-        
+
         const result = await pool.query(
-            `SELECT ba.*, t.name AS tutor_name 
+            `SELECT ba.*, t.name AS tutor_name
              FROM bookings_archive ba
              LEFT JOIN tutors t ON ba.tutor_id = t.id
              ORDER BY ba.archived_at DESC, ba.created_at DESC
              LIMIT $1 OFFSET $2`,
             [limit, offset]
         );
-        
+
         res.status(200).json({
             bookings: result.rows,
-            pagination: {
-                page: parseInt(page),
-                limit: parseInt(limit),
-                total: total,
-                totalPages: Math.ceil(total / limit)
-            }
+            pagination: { page: parseInt(page), limit: parseInt(limit), total, totalPages: Math.ceil(total / limit) }
         });
-        
     } catch (error) {
         console.error('Error fetching archived bookings:', error.message);
         res.status(500).json({ error: 'Error fetching archived bookings' });
     }
 });
 
-// Restore an archived booking (protected)
 app.post('/api/admin/restore-archived-booking/:id', authenticateToken, async (req, res) => {
     try {
         const { id } = req.params;
-        
         const client = await pool.connect();
         try {
             await client.query('BEGIN');
-            
-            const archivedBooking = await client.query(
-                'SELECT * FROM bookings_archive WHERE id = $1',
-                [id]
-            );
-            
+
+            const archivedBooking = await client.query('SELECT * FROM bookings_archive WHERE id = $1', [id]);
             if (archivedBooking.rows.length === 0) {
                 return res.status(404).json({ error: 'Archived booking not found' });
             }
-            
+
             const booking = archivedBooking.rows[0];
-            
             const restored = await client.query(
-                `INSERT INTO bookings (tutor_id, subject, user_number, schedule, created_at, tutor_level) 
-                 VALUES ($1, $2, $3, $4, $5, $6) 
+                `INSERT INTO bookings (tutor_id, subject, user_number, schedule, created_at, tutor_level, student_id)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7)
                  RETURNING *`,
-                [booking.tutor_id, booking.subject, booking.user_number, 
-                 booking.schedule, booking.created_at, booking.tutor_level || 'high']
+                [booking.tutor_id, booking.subject, booking.user_number,
+                 booking.schedule, booking.created_at, booking.tutor_level || 'high', booking.student_id]
             );
-            
+
             await client.query('DELETE FROM bookings_archive WHERE id = $1', [id]);
-            
             await client.query('COMMIT');
-            
+
             broadcastNotification('booking_restored');
-            
-            res.status(200).json({ 
-                message: 'Booking restored successfully',
-                booking: restored.rows[0]
-            });
-            
+            res.status(200).json({ message: 'Booking restored successfully', booking: restored.rows[0] });
         } catch (error) {
             await client.query('ROLLBACK');
             throw error;
         } finally {
             client.release();
         }
-        
     } catch (error) {
         console.error('Error restoring booking:', error.message);
         res.status(500).json({ error: 'Error restoring booking' });
     }
 });
 
-// Delete archived booking permanently (protected)
 app.delete('/api/admin/archived-bookings/:id', authenticateToken, async (req, res) => {
     try {
         const { id } = req.params;
-        
-        const result = await pool.query(
-            'DELETE FROM bookings_archive WHERE id = $1 RETURNING *',
-            [id]
-        );
-        
+        const result = await pool.query('DELETE FROM bookings_archive WHERE id = $1 RETURNING *', [id]);
+
         if (result.rows.length === 0) {
             return res.status(404).json({ error: 'Archived booking not found' });
         }
-        
-        res.status(200).json({ 
-            message: 'Archived booking deleted permanently',
-            booking: result.rows[0]
-        });
-        
+
+        res.status(200).json({ message: 'Archived booking deleted permanently', booking: result.rows[0] });
     } catch (error) {
         console.error('Error deleting archived booking:', error.message);
         res.status(500).json({ error: 'Error deleting archived booking' });
@@ -1456,56 +1349,47 @@ app.delete('/api/admin/archived-bookings/:id', authenticateToken, async (req, re
 // REVIEWS ENDPOINTS
 // ==============================================
 
-// Get all approved reviews (public) - for index.html
 app.get('/api/reviews', async (req, res) => {
     try {
-        // First check if the table exists
         const tableCheck = await pool.query(`
             SELECT EXISTS (
-                SELECT FROM information_schema.tables 
+                SELECT FROM information_schema.tables
                 WHERE table_name = 'reviews'
             );
         `);
-        
-        // If table doesn't exist, return empty array instead of error
+
         if (!tableCheck.rows[0].exists) {
-            console.log('Reviews table does not yet exist');
             return res.status(200).json([]);
         }
-        
+
         const result = await pool.query(
-            `SELECT id, full_name, school, grade, subjects, comments, image_path 
-             FROM reviews 
-             WHERE is_approved = true 
+            `SELECT id, full_name, school, grade, subjects, comments, image_path
+             FROM reviews
+             WHERE is_approved = true
              ORDER BY display_order ASC, created_at DESC`
         );
         res.status(200).json(result.rows);
     } catch (error) {
         console.error('Error fetching reviews:', error.message);
-        // Return empty array instead of 500 error to prevent frontend breaking
         res.status(200).json([]);
     }
 });
 
-// Get all reviews for admin (Protected)
 app.get('/api/admin/reviews', authenticateToken, async (req, res) => {
     try {
-        // First check if the table exists
         const tableCheck = await pool.query(`
             SELECT EXISTS (
-                SELECT FROM information_schema.tables 
+                SELECT FROM information_schema.tables
                 WHERE table_name = 'reviews'
             );
         `);
-        
-        // If table doesn't exist, return empty array
+
         if (!tableCheck.rows[0].exists) {
-            console.log('Reviews table does not yet exist');
             return res.status(200).json([]);
         }
-        
+
         const result = await pool.query(
-            `SELECT r.*, au.username AS created_by_username 
+            `SELECT r.*, au.username AS created_by_username
              FROM reviews r
              LEFT JOIN admin_users au ON r.created_by = au.id
              ORDER BY r.display_order ASC, r.created_at DESC`
@@ -1517,46 +1401,37 @@ app.get('/api/admin/reviews', authenticateToken, async (req, res) => {
     }
 });
 
-// Create new review (Protected)
 app.post('/api/admin/reviews', authenticateToken, async (req, res) => {
     try {
         const { full_name, school, grade, subjects, comments, image_path, is_approved, display_order } = req.body;
         const created_by = req.user.id;
 
-        // Validate required fields
         if (!full_name || !school || !subjects || !comments) {
             return res.status(400).json({ error: 'Full name, school, subjects, and comments are required' });
         }
 
-        // Ensure subjects is an array
         let subjectsArray = subjects;
         if (!Array.isArray(subjects)) {
-            if (typeof subjects === 'string') {
-                subjectsArray = subjects.split(',').map(s => s.trim()).filter(s => s);
-            } else {
-                subjectsArray = [];
-            }
+            subjectsArray = typeof subjects === 'string'
+                ? subjects.split(',').map(s => s.trim()).filter(s => s)
+                : [];
         }
 
         const result = await pool.query(
-            `INSERT INTO reviews (full_name, school, grade, subjects, comments, image_path, is_approved, display_order, created_by) 
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) 
+            `INSERT INTO reviews (full_name, school, grade, subjects, comments, image_path, is_approved, display_order, created_by)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
              RETURNING *`,
             [full_name, school, grade || null, subjectsArray, comments, image_path || null, is_approved !== false, display_order || 0, created_by]
         );
 
         broadcastNotification('review_added');
-        res.status(201).json({ 
-            message: 'Review added successfully', 
-            review: result.rows[0] 
-        });
+        res.status(201).json({ message: 'Review added successfully', review: result.rows[0] });
     } catch (error) {
         console.error('Error creating review:', error.message);
         res.status(500).json({ error: 'Error creating review: ' + error.message });
     }
 });
 
-// Update review (Protected)
 app.put('/api/admin/reviews/:id', authenticateToken, async (req, res) => {
     try {
         const { id } = req.params;
@@ -1564,13 +1439,13 @@ app.put('/api/admin/reviews/:id', authenticateToken, async (req, res) => {
 
         let subjectsArray = subjects;
         if (subjects && !Array.isArray(subjects)) {
-            if (typeof subjects === 'string') {
-                subjectsArray = subjects.split(',').map(s => s.trim()).filter(s => s);
-            }
+            subjectsArray = typeof subjects === 'string'
+                ? subjects.split(',').map(s => s.trim()).filter(s => s)
+                : subjects;
         }
 
         const result = await pool.query(
-            `UPDATE reviews 
+            `UPDATE reviews
              SET full_name = COALESCE($1, full_name),
                  school = COALESCE($2, school),
                  grade = COALESCE($3, grade),
@@ -1580,7 +1455,7 @@ app.put('/api/admin/reviews/:id', authenticateToken, async (req, res) => {
                  is_approved = COALESCE($7, is_approved),
                  display_order = COALESCE($8, display_order),
                  updated_at = CURRENT_TIMESTAMP
-             WHERE id = $9 
+             WHERE id = $9
              RETURNING *`,
             [full_name, school, grade, subjectsArray, comments, image_path, is_approved, display_order, id]
         );
@@ -1590,25 +1465,17 @@ app.put('/api/admin/reviews/:id', authenticateToken, async (req, res) => {
         }
 
         broadcastNotification('review_updated');
-        res.status(200).json({ 
-            message: 'Review updated successfully', 
-            review: result.rows[0] 
-        });
+        res.status(200).json({ message: 'Review updated successfully', review: result.rows[0] });
     } catch (error) {
         console.error('Error updating review:', error.message);
         res.status(500).json({ error: 'Error updating review: ' + error.message });
     }
 });
 
-// Delete review (Protected)
 app.delete('/api/admin/reviews/:id', authenticateToken, async (req, res) => {
     try {
         const { id } = req.params;
-
-        const result = await pool.query(
-            'DELETE FROM reviews WHERE id = $1 RETURNING *',
-            [id]
-        );
+        const result = await pool.query('DELETE FROM reviews WHERE id = $1 RETURNING *', [id]);
 
         if (result.rows.length === 0) {
             return res.status(404).json({ error: 'Review not found' });
@@ -1622,22 +1489,15 @@ app.delete('/api/admin/reviews/:id', authenticateToken, async (req, res) => {
     }
 });
 
-// Update review order (Protected)
 app.post('/api/admin/reviews/reorder', authenticateToken, async (req, res) => {
     try {
-        const { orders } = req.body; // Array of {id, display_order}
-        
+        const { orders } = req.body;
         const client = await pool.connect();
         try {
             await client.query('BEGIN');
-            
             for (const item of orders) {
-                await client.query(
-                    'UPDATE reviews SET display_order = $1 WHERE id = $2',
-                    [item.display_order, item.id]
-                );
+                await client.query('UPDATE reviews SET display_order = $1 WHERE id = $2', [item.display_order, item.id]);
             }
-            
             await client.query('COMMIT');
             res.status(200).json({ message: 'Reviews reordered successfully' });
         } catch (error) {
@@ -1649,6 +1509,398 @@ app.post('/api/admin/reviews/reorder', authenticateToken, async (req, res) => {
     } catch (error) {
         console.error('Error reordering reviews:', error.message);
         res.status(500).json({ error: 'Error reordering reviews' });
+    }
+});
+
+// ==============================================
+// STUDENT PORTAL ENDPOINTS
+// ==============================================
+
+// ── Student Register ──────────────────────────
+app.post('/api/student/register', async (req, res) => {
+    try {
+        const { fullName, grade, school, username, password } = req.body;
+        console.log('Student registration attempt:', { username });
+
+        if (!fullName || !username || !password || !grade) {
+            return res.status(400).json({ error: 'Full name, username, grade, and password are required' });
+        }
+        if (username.length < 3) {
+            return res.status(400).json({ error: 'Username must be at least 3 characters' });
+        }
+        if (password.length < 8) {
+            return res.status(400).json({ error: 'Password must be at least 8 characters' });
+        }
+
+        const existing = await pool.query('SELECT id FROM students WHERE username = $1', [username.toLowerCase()]);
+        if (existing.rows.length > 0) {
+            return res.status(400).json({ error: 'Username already taken' });
+        }
+
+        const parts    = fullName.trim().split(' ');
+        const initials = ((parts[0]?.[0] || '') + (parts[1]?.[0] || '')).toUpperCase();
+        const passwordHash = await bcrypt.hash(password, 10);
+
+        const result = await pool.query(
+            `INSERT INTO students
+                (username, password_hash, full_name, grade, school, avatar_initials)
+             VALUES ($1, $2, $3, $4, $5, $6)
+             RETURNING id, username, full_name, grade, school, avatar_initials, points_balance, created_at`,
+            [username.toLowerCase(), passwordHash, fullName, grade, school || null, initials]
+        );
+
+        await pool.query(
+            `INSERT INTO leaderboard_entries (student_id) VALUES ($1) ON CONFLICT DO NOTHING`,
+            [result.rows[0].id]
+        );
+
+        console.log('Student registered:', result.rows[0].username);
+        res.status(201).json({ message: 'Registration successful', student: result.rows[0] });
+    } catch (error) {
+        console.error('Student registration error:', error.message);
+        res.status(500).json({ error: 'Error during registration' });
+    }
+});
+
+// ── Student Login ─────────────────────────────
+app.post('/api/student/login', async (req, res) => {
+    try {
+        const { username, password } = req.body;
+        console.log('Student login attempt:', { username });
+
+        const result = await pool.query(
+            'SELECT * FROM students WHERE username = $1 AND is_active = true',
+            [username.toLowerCase()]
+        );
+        const student = result.rows[0];
+
+        if (!student) {
+            return res.status(401).json({ error: 'Invalid username or password' });
+        }
+
+        const isMatch = await bcrypt.compare(password, student.password_hash);
+        if (!isMatch) {
+            return res.status(401).json({ error: 'Invalid username or password' });
+        }
+
+        // Fetch bundle status — only select is_active so this works even
+        // before the migration adds expires_at to core_bundle_status
+        let coreBundleActive = false;
+        try {
+            const bundleResult = await pool.query(
+                'SELECT is_active FROM core_bundle_status WHERE student_id = $1',
+                [student.id]
+            );
+            coreBundleActive = bundleResult.rows[0]?.is_active || false;
+
+            // If the migration HAS been run, also check expiry
+            try {
+                const expiryResult = await pool.query(
+                    'SELECT expires_at FROM core_bundle_status WHERE student_id = $1',
+                    [student.id]
+                );
+                const expiresAt = expiryResult.rows[0]?.expires_at;
+                if (coreBundleActive && expiresAt && new Date(expiresAt) < new Date()) {
+                    coreBundleActive = false;
+                    await pool.query(
+                        'UPDATE core_bundle_status SET is_active = false WHERE student_id = $1',
+                        [student.id]
+                    );
+                }
+            } catch (_) {
+                // expires_at column not yet added — safe to ignore until migration runs
+            }
+        } catch (_) {
+            // core_bundle_status table may not exist yet — default to false
+        }
+
+        const token = jwt.sign(
+            { id: student.id, username: student.username, role: 'student' },
+            JWT_SECRET,
+            { expiresIn: '7d' }
+        );
+
+        // cash_balance may not exist yet if migration hasn't run
+        const cashBalance = student.cash_balance !== undefined
+            ? parseFloat(student.cash_balance || 0)
+            : 0;
+
+        console.log('Student logged in:', student.username);
+        res.status(200).json({
+            token,
+            student: {
+                id:              student.id,
+                username:        student.username,
+                fullName:        student.full_name,
+                grade:           student.grade,
+                school:          student.school,
+                avatar:          student.avatar_initials,
+                pointsBalance:   student.points_balance,
+                cashBalance,
+                coreBundleActive,
+            }
+        });
+    } catch (error) {
+        console.error('Student login error:', error.message);
+        res.status(500).json({ error: 'Error during login' });
+    }
+});
+
+// ── Refresh token (called by auth.js before expiry) ───────────
+app.get('/api/student/refresh', authenticateStudent, async (req, res) => {
+    try {
+        const result = await pool.query(
+            `SELECT s.id, s.username, s.full_name, s.grade, s.school,
+                    s.avatar_initials, s.points_balance,
+                    COALESCE(s.cash_balance, 0) AS cash_balance,
+                    COALESCE(cb.is_active, false) AS core_bundle_active
+             FROM students s
+             LEFT JOIN core_bundle_status cb ON cb.student_id = s.id
+             WHERE s.id = $1 AND s.is_active = true`,
+            [req.student.id]
+        );
+
+        if (!result.rows[0]) {
+            return res.status(404).json({ error: 'Student not found' });
+        }
+
+        const s = result.rows[0];
+        let bundleActive = s.core_bundle_active;
+
+        // Check expiry only if the migration has been run
+        try {
+            const expiryResult = await pool.query(
+                'SELECT expires_at FROM core_bundle_status WHERE student_id = $1',
+                [req.student.id]
+            );
+            const expiresAt = expiryResult.rows[0]?.expires_at;
+            if (bundleActive && expiresAt && new Date(expiresAt) < new Date()) {
+                await pool.query(
+                    'UPDATE core_bundle_status SET is_active = false WHERE student_id = $1',
+                    [req.student.id]
+                );
+                bundleActive = false;
+            }
+        } catch (_) {
+            // expires_at column not yet added — safe to ignore
+        }
+
+        const newToken = jwt.sign(
+            { id: s.id, username: s.username, role: 'student' },
+            JWT_SECRET,
+            { expiresIn: '7d' }
+        );
+
+        res.json({
+            token: newToken,
+            student: {
+                id:              s.id,
+                username:        s.username,
+                fullName:        s.full_name,
+                grade:           s.grade,
+                school:          s.school,
+                avatar:          s.avatar_initials,
+                pointsBalance:   s.points_balance,
+                cashBalance:     parseFloat(s.cash_balance || 0),
+                coreBundleActive: bundleActive,
+            }
+        });
+    } catch (error) {
+        console.error('Token refresh error:', error.message);
+        res.status(500).json({ error: 'Error refreshing token' });
+    }
+});
+
+// ── Get student profile ───────────────────────
+app.get('/api/student/profile', authenticateStudent, async (req, res) => {
+    try {
+        const result = await pool.query(
+            `SELECT s.id, s.username, s.full_name, s.grade, s.school,
+                    s.avatar_initials, s.points_balance,
+                    COALESCE(s.cash_balance, 0) AS cash_balance,
+                    COALESCE(cb.is_active, false) AS core_bundle_active,
+                    cb.activated_at
+             FROM students s
+             LEFT JOIN core_bundle_status cb ON cb.student_id = s.id
+             WHERE s.id = $1`,
+            [req.student.id]
+        );
+        if (!result.rows[0]) return res.status(404).json({ error: 'Student not found' });
+
+        const row = result.rows[0];
+
+        // Check expiry only if the migration has been run
+        try {
+            const expiryResult = await pool.query(
+                'SELECT expires_at FROM core_bundle_status WHERE student_id = $1',
+                [req.student.id]
+            );
+            const expiresAt = expiryResult.rows[0]?.expires_at;
+            if (row.core_bundle_active && expiresAt && new Date(expiresAt) < new Date()) {
+                await pool.query(
+                    'UPDATE core_bundle_status SET is_active = false WHERE student_id = $1',
+                    [req.student.id]
+                );
+                row.core_bundle_active = false;
+            }
+            row.expires_at = expiresAt || null;
+        } catch (_) {
+            // expires_at column not yet added — safe to ignore
+            row.expires_at = null;
+        }
+
+        res.json(row);
+    } catch (error) {
+        console.error('Get student profile error:', error.message);
+        res.status(500).json({ error: 'Error fetching profile' });
+    }
+});
+
+// ── Track free exam used (server-side) ────────
+app.post('/api/student/free-exam-used', authenticateStudent, async (req, res) => {
+    try {
+        await pool.query(
+            'UPDATE students SET free_exam_used = true WHERE id = $1',
+            [req.student.id]
+        );
+        res.json({ message: 'Free exam marked as used' });
+    } catch (error) {
+        console.error('Free exam tracking error:', error.message);
+        res.status(500).json({ error: 'Error tracking free exam' });
+    }
+});
+
+// ── Study Plans ───────────────────────────────
+app.use('/api/student/study-plans', studyPlanRoutes(pool, authenticateStudent));
+
+// ── Record exam session ───────────────────────
+app.post('/api/student/exam-sessions', authenticateStudent, async (req, res) => {
+    try {
+        const { subject, difficulty, score, correct, totalQs, bestStreak, avgTimeSec, pointsEarned } = req.body;
+        const studentId = req.student.id;
+
+        const result = await pool.query(
+            `INSERT INTO exam_sessions
+                (student_id, subject, difficulty, score, correct, total_qs, best_streak, avg_time_sec, points_earned)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
+            [studentId, subject, difficulty, score, correct, totalQs || 10, bestStreak || 0, avgTimeSec || null, pointsEarned || 0]
+        );
+
+        if (pointsEarned > 0) {
+            await pool.query(
+                'UPDATE students SET points_balance = points_balance + $1 WHERE id = $2',
+                [pointsEarned, studentId]
+            );
+            await pool.query(
+                `INSERT INTO points_ledger (student_id, delta, source, reference_id, note)
+                 VALUES ($1, $2, 'exam_game', $3, $4)`,
+                [studentId, pointsEarned, result.rows[0].id, `${subject} ${difficulty} game`]
+            );
+        }
+
+        // Upsert leaderboard entry
+        await pool.query(
+            `INSERT INTO leaderboard_entries
+                (student_id, total_score, best_score, games_played, best_streak, last_subject, last_played)
+             VALUES ($1,$2,$2,1,$3,$4,NOW())
+             ON CONFLICT (student_id) DO UPDATE SET
+                total_score  = leaderboard_entries.total_score + $2,
+                best_score   = GREATEST(leaderboard_entries.best_score, $2),
+                games_played = leaderboard_entries.games_played + 1,
+                best_streak  = GREATEST(leaderboard_entries.best_streak, $3),
+                last_subject = $4,
+                last_played  = NOW(),
+                updated_at   = NOW()`,
+            [studentId, score, bestStreak || 0, subject]
+        );
+
+        res.status(201).json({ message: 'Session recorded' });
+    } catch (error) {
+        console.error('Record exam session error:', error.message);
+        res.status(500).json({ error: 'Error recording session' });
+    }
+});
+
+// ── Leaderboard ───────────────────────────────
+app.get('/api/student/leaderboard', async (req, res) => {
+    try {
+        const { subject } = req.query;
+
+        let query = `
+            SELECT s.username, s.full_name, s.avatar_initials,
+                   COALESCE(le.total_score, 0)  AS total_score,
+                   COALESCE(le.best_score, 0)   AS best_score,
+                   COALESCE(le.games_played, 0) AS games_played,
+                   COALESCE(le.best_streak, 0)  AS best_streak,
+                   le.last_subject
+            FROM students s
+            LEFT JOIN leaderboard_entries le ON le.student_id = s.id
+            WHERE s.is_active = true
+              AND COALESCE(le.games_played, 0) > 0
+        `;
+
+        const params = [];
+        if (subject && subject !== 'all') {
+            params.push(subject);
+            query += ` AND le.last_subject = $${params.length}`;
+        }
+
+        query += ' ORDER BY total_score DESC LIMIT 20';
+
+        const result = await pool.query(query, params);
+        res.json(result.rows);
+    } catch (error) {
+        console.error('Leaderboard error:', error.message);
+        res.status(500).json({ error: 'Error fetching leaderboard' });
+    }
+});
+
+// ── Purchase resource ─────────────────────────
+// Wallet only. The price comes from the server's catalogue.
+app.post('/api/student/resource-purchases', authenticateStudent, async (req, res) => {
+    const resourceId = Number(req.body.resourceId);
+    const price      = RESOURCE_PRICES[resourceId];
+    if (!price || req.body.method !== 'cash') {
+        return res.status(400).json({ error: 'Unknown resource or payment method' });
+    }
+    const studentId = req.student.id;
+    const client = await pool.connect();
+    try {
+        await client.query('BEGIN');
+        // Lock the wallet so two requests cannot spend the same money
+        const student = await client.query(
+            'SELECT cash_balance FROM students WHERE id = $1 FOR UPDATE', [studentId]
+        );
+        const added = await client.query(
+            `INSERT INTO resource_purchases (student_id, resource_id, method, points_spent, cash_spent)
+             VALUES ($1, $2, 'cash', 0, $3)
+             ON CONFLICT (student_id, resource_id) DO NOTHING`,
+            [studentId, resourceId, price]
+        );
+        if (added.rowCount === 0) {
+            await client.query('ROLLBACK');
+            return res.status(200).json({ message: 'Already purchased' });
+        }
+        const newBal = Number(student.rows[0].cash_balance) - price;
+        if (newBal < 0) {
+            await client.query('ROLLBACK');
+            return res.status(400).json({ error: 'Insufficient wallet balance' });
+        }
+        await client.query('UPDATE students SET cash_balance = $1 WHERE id = $2', [newBal, studentId]);
+        await client.query(
+            `INSERT INTO wallet_transactions
+                (student_id, amount, balance_after, type, source, note)
+             VALUES ($1, $2, $3, 'debit', 'store_purchase', 'Resource purchased with cash')`,
+            [studentId, -price, newBal]
+        );
+        await client.query('COMMIT');
+        res.status(201).json({ message: 'Purchase recorded' });
+    } catch (error) {
+        await client.query('ROLLBACK');
+        console.error('Resource purchase error:', error.message);
+        res.status(500).json({ error: 'Error recording purchase' });
+    } finally {
+        client.release();
     }
 });
 

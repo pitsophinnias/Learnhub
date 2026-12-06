@@ -10,6 +10,8 @@ document.addEventListener('DOMContentLoaded', () => {
             const password = document.getElementById('password').value;
             const confirmPassword = document.getElementById('confirm-password').value;
 
+            const setupCode = document.getElementById('setup-code').value;
+
             if (password !== confirmPassword) {
                 registerError.textContent = 'Passwords do not match';
                 registerError.style.display = 'block';
@@ -22,7 +24,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     headers: {
                         'Content-Type': 'application/json',
                     },
-                    body: JSON.stringify({ tutorId, username, password }),
+                    body: JSON.stringify({ tutorId, username, password, setupCode }),
                 });
 
                 const data = await response.json();

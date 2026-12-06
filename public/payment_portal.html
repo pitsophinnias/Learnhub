@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Payment – LearnHub</title>
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800&family=Poppins:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    .pay-wrapper { max-width: 520px; margin: 40px auto; padding: 0 16px 60px; }
+    .pay-header { text-align: center; margin-bottom: 32px; }
+    .pay-header h1 { font-family:'Poppins',sans-serif; font-size:1.5rem; font-weight:800; color:#0F172A; margin:12px 0 6px; }
+    .pay-header p { color:#64748B; font-size:0.9rem; font-weight:600; }
+    .bundle-price-tag { display:inline-flex; align-items:center; gap:8px; background:linear-gradient(135deg,#7C3AED,#5B21B6); color:white; padding:8px 20px; border-radius:99px; font-family:'Poppins',sans-serif; font-weight:800; font-size:1.1rem; margin-top:10px; }
+    .topup-price-tag  { display:inline-flex; align-items:center; gap:8px; background:linear-gradient(135deg,#059669,#047857); color:white; padding:8px 20px; border-radius:99px; font-family:'Poppins',sans-serif; font-weight:800; font-size:1.1rem; margin-top:10px; }
+    .step-card { background:white; border:1.5px solid #E2E8F0; border-radius:16px; padding:24px; margin-bottom:20px; display:none; }
+    .step-card.active { display:block; }
+    .step-label { font-size:0.72rem; font-weight:800; letter-spacing:0.08em; color:#7C3AED; text-transform:uppercase; margin-bottom:10px; }
+    .step-label.green { color:#059669; }
+    .step-title { font-family:'Poppins',sans-serif; font-weight:700; font-size:1rem; color:#0F172A; margin-bottom:16px; }
+    .method-grid { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+    .method-btn { border:2px solid #E2E8F0; border-radius:12px; padding:18px 12px; text-align:center; cursor:pointer; background:white; transition:all .18s; }
+    .method-btn:hover { border-color:#7C3AED; background:#F5F3FF; }
+    .method-btn.selected { border-color:#7C3AED; background:#EDE9FE; }
+    .method-btn i { font-size:1.6rem; margin-bottom:8px; display:block; }
+    .method-btn .m-name { font-family:'Poppins',sans-serif; font-weight:700; font-size:0.9rem; color:#0F172A; }
+    .method-btn .m-sub { font-size:0.75rem; color:#64748B; font-weight:600; margin-top:2px; }
+    .mpesa-color { color:#00A550; }
+    .ecocash-color { color:#E00000; }
+    .form-group { margin-bottom:16px; }
+    .form-group label { display:block; font-weight:700; font-size:0.85rem; color:#374151; margin-bottom:6px; }
+    .form-group input { width:100%; padding:11px 14px; border:1.5px solid #CBD5E1; border-radius:10px; font-family:'Nunito',sans-serif; font-size:0.95rem; font-weight:600; box-sizing:border-box; outline:none; transition:border-color .15s; }
+    .form-group input:focus { border-color:#7C3AED; }
+    .phone-hint { font-size:0.75rem; color:#94A3B8; margin-top:4px; font-weight:600; }
+    .btn-pay { width:100%; padding:14px; background:linear-gradient(135deg,#7C3AED,#5B21B6); color:white; border:none; border-radius:12px; font-family:'Poppins',sans-serif; font-weight:700; font-size:1rem; cursor:pointer; margin-top:4px; display:flex; align-items:center; justify-content:center; gap:8px; }
+    .btn-pay.green { background:linear-gradient(135deg,#059669,#047857); }
+    .btn-pay:hover { opacity:.92; }
+    .btn-pay:disabled { opacity:.6; cursor:not-allowed; }
+    .btn-back { background:none; border:none; color:#7C3AED; font-weight:700; font-size:0.85rem; cursor:pointer; padding:0; margin-bottom:16px; display:flex; align-items:center; gap:6px; }
+    .merchant-card { background:#F8F7FF; border:2px solid #C4B5FD; border-radius:14px; padding:20px; text-align:center; margin-bottom:20px; }
+    .merchant-number { font-family:'Poppins',sans-serif; font-size:1.6rem; font-weight:800; color:#5B21B6; letter-spacing:0.04em; margin:6px 0; }
+    .merchant-label { font-size:0.75rem; font-weight:700; color:#7C3AED; text-transform:uppercase; letter-spacing:0.06em; }
+    .ref-box { background:#FEF9C3; border:1.5px solid #FDE047; border-radius:10px; padding:14px 16px; margin-bottom:16px; }
+    .ref-box .ref-label { font-size:0.75rem; font-weight:800; color:#854D0E; text-transform:uppercase; letter-spacing:0.06em; margin-bottom:4px; }
+    .ref-box .ref-value { font-family:'Poppins',sans-serif; font-weight:800; font-size:1.05rem; color:#713F12; }
+    .instructions-list { list-style:none; padding:0; margin:0 0 20px; }
+    .instructions-list li { display:flex; gap:12px; padding:8px 0; border-bottom:1px solid #F1F5F9; font-size:0.875rem; font-weight:600; color:#334155; }
+    .instructions-list li:last-child { border-bottom:none; }
+    .instructions-list .step-num { width:22px; height:22px; min-width:22px; background:#7C3AED; color:white; border-radius:50%; display:flex; align-items:center; justify-content:center; font-size:0.72rem; font-weight:800; margin-top:1px; }
+    .poll-status { text-align:center; padding:20px 0; }
+    .poll-spinner { font-size:2rem; color:#7C3AED; margin-bottom:12px; }
+    .poll-text { font-weight:700; color:#334155; font-size:0.9rem; }
+    .poll-sub { font-size:0.8rem; color:#94A3B8; font-weight:600; margin-top:4px; }
+    .poll-timer { font-family:'Poppins',sans-serif; font-weight:800; font-size:1.2rem; color:#7C3AED; margin-top:10px; }
+    .success-card { text-align:center; padding:10px 0; }
+    .success-icon { width:72px; height:72px; background:#D1FAE5; border-radius:50%; display:inline-flex; align-items:center; justify-content:center; margin-bottom:16px; }
+    .success-icon i { font-size:2rem; color:#059669; }
+    .success-card h2 { font-family:'Poppins',sans-serif; font-weight:800; font-size:1.3rem; color:#0F172A; margin-bottom:8px; }
+    .success-card p { color:#64748B; font-size:0.875rem; font-weight:600; margin-bottom:20px; }
+    .wallet-chip { display:inline-flex; align-items:center; gap:8px; background:#D1FAE5; border:1.5px solid #6EE7B7; border-radius:10px; padding:10px 18px; font-family:'Poppins',sans-serif; font-weight:700; color:#065F46; font-size:0.9rem; margin-bottom:20px; }
+    .error-msg { background:#FEF2F2; border:1.5px solid #FECACA; border-radius:10px; padding:12px 14px; color:#B91C1C; font-size:0.85rem; font-weight:600; margin-bottom:14px; display:none; }
+    .progress-dots { display:flex; gap:8px; justify-content:center; margin-bottom:28px; }
+    .dot { width:8px; height:8px; border-radius:50%; background:#E2E8F0; }
+    .dot.active { background:#7C3AED; }
+    .dot.done { background:#10B981; }
+    /* Wallet balance info box */
+    .wallet-info-box { background:#F0FDF4; border:1.5px solid #A7F3D0; border-radius:12px; padding:14px 16px; margin-bottom:16px; display:flex; align-items:center; gap:12px; }
+    .wallet-info-box i { color:#059669; font-size:1.2rem; }
+    .wallet-info-box .wib-label { font-size:0.75rem; color:#065F46; font-weight:700; text-transform:uppercase; }
+    .wallet-info-box .wib-val { font-family:'Poppins',sans-serif; font-weight:800; color:#065F46; font-size:1.1rem; }
+    /* Amount validation note */
+    .amount-note { background:#FFF7ED; border:1.5px solid #FED7AA; border-radius:10px; padding:12px 14px; font-size:0.8rem; color:#92400E; font-weight:600; margin-bottom:14px; }
+    .amount-note i { color:#F59E0B; }
+  </style>
+</head>
+<body>
+
+  <nav class="dash-nav">
+    <div class="nav-inner">
+      <a href="student_dashboard.html" class="nav-brand">
+        <div class="brand-dot" style="background:linear-gradient(135deg,#7C3AED,#5B21B6);">
+          <i class="fas fa-wallet"></i>
+        </div>
+        <span id="navBrandTitle">LearnHub Pay</span>
+      </a>
+      <div class="nav-right">
+        <div class="points-badge"><i class="fas fa-star"></i><span id="navPoints">0</span> pts</div>
+        <div class="wallet-badge" id="navWallet" style="display:none; background:rgba(16,185,129,0.12); border:1.5px solid rgba(16,185,129,0.3); border-radius:99px; padding:4px 12px; font-family:'Poppins',sans-serif; font-weight:700; font-size:0.8rem; color:#059669;">
+          <i class="fas fa-coins" style="font-size:0.75rem;"></i>
+          M<span id="navCash">0.00</span>
+        </div>
+        <div class="nav-avatar" id="navAvatar">?</div>
+        <a href="student_dashboard.html" class="nav-logout">
+          <i class="fas fa-arrow-left"></i> Dashboard
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <div class="pay-wrapper">
+
+    <!-- Dynamic header — changes based on mode -->
+    <div class="pay-header" id="payHeader">
+      <div style="font-size:2.5rem;" id="headerEmoji">🚀</div>
+      <h1 id="headerTitle">Activate Core Bundle</h1>
+      <p id="headerSubtitle">Unlock unlimited Exam Arena, Pro Study Plans, Resources Store + 100 points</p>
+      <div class="bundle-price-tag" id="headerPriceTag"><i class="fas fa-coins"></i> M50 / month</div>
+    </div>
+
+    <!-- Progress dots -->
+    <div class="progress-dots">
+      <div class="dot active" id="dot1"></div>
+      <div class="dot" id="dot2"></div>
+      <div class="dot" id="dot3"></div>
+      <div class="dot" id="dot4"></div>
+    </div>
+
+    <!-- STEP 1: Choose method -->
+    <div class="step-card active" id="step1">
+      <div class="step-label" id="s1Label">Step 1 of 3</div>
+      <div class="step-title">How will the payment be made?</div>
+      <div class="method-grid">
+        <button class="method-btn" id="btnMpesa" onclick="selectMethod('mpesa')">
+          <i class="fas fa-mobile-alt mpesa-color"></i>
+          <div class="m-name">Mpesa</div>
+          <div class="m-sub">Vodacom / Lesotho</div>
+        </button>
+        <button class="method-btn" id="btnEcocash" onclick="selectMethod('ecocash')">
+          <i class="fas fa-mobile-alt ecocash-color"></i>
+          <div class="m-name">EcoCash</div>
+          <div class="m-sub">Econet / Lesotho</div>
+        </button>
+      </div>
+      <div id="s1Error" class="error-msg"></div>
+      <button class="btn-pay" id="s1ContinueBtn" style="margin-top:20px;" onclick="goToStep2()">
+        <i class="fas fa-arrow-right"></i> Continue
+      </button>
+    </div>
+
+    <!-- STEP 2: Phone number -->
+    <div class="step-card" id="step2">
+      <button class="btn-back" onclick="goToStep(1)"><i class="fas fa-arrow-left"></i> Back</button>
+      <div class="step-label" id="s2Label">Step 2 of 3</div>
+      <div class="step-title" id="s2Title">Who will be making the payment?</div>
+
+      <!-- Wallet balance shown in top-up mode -->
+      <div class="wallet-info-box" id="walletInfoBox" style="display:none;">
+        <i class="fas fa-wallet"></i>
+        <div>
+          <div class="wib-label">Current Wallet Balance</div>
+          <div class="wib-val">M<span id="currentWalletBal">0.00</span></div>
+        </div>
+      </div>
+
+      <!-- Amount note for top-up -->
+      <div class="amount-note" id="amountNote" style="display:none;">
+        <i class="fas fa-info-circle"></i>
+        Send any amount — whatever you pay will be added to your wallet exactly.
+        Your guardian can send M100, M200, or any amount they choose.
+      </div>
+
+      <div class="form-group">
+        <label for="payerPhone">Parent / Guardian Phone Number</label>
+        <input type="tel" id="payerPhone" placeholder="e.g. 56123456" maxlength="8" inputmode="numeric">
+        <div class="phone-hint">8 digits only.</div>
+      </div>
+      <div id="s2Error" class="error-msg"></div>
+      <button class="btn-pay" id="s2SubmitBtn" onclick="submitPaymentRequest()">
+        <i class="fas fa-paper-plane"></i> <span id="step2BtnText">Get Payment Instructions</span>
+      </button>
+    </div>
+
+    <!-- STEP 3: Instructions + polling -->
+    <div class="step-card" id="step3">
+      <div class="step-label" id="s3Label">Step 3 of 3 — Make the payment</div>
+      <div class="step-title" id="s3Title">Send payment via Mpesa</div>
+
+      <div class="merchant-card">
+        <div class="merchant-label">Merchant Number</div>
+        <div class="merchant-number" id="merchantNumber">—</div>
+        <div style="font-size:0.75rem; color:#7C3AED; font-weight:600;" id="merchantMethod"></div>
+      </div>
+
+      <div class="ref-box">
+        <div class="ref-label">⚠️ Use this exact reference when paying</div>
+        <div class="ref-value" id="paymentReference">—</div>
+        <div style="font-size:0.75rem; color:#92400E; font-weight:600; margin-top:4px;">
+          Write your student's full name exactly as shown above
+        </div>
+      </div>
+
+      <div style="font-family:'Poppins',sans-serif; font-weight:700; font-size:0.85rem; color:#374151; margin-bottom:10px;">
+        <i class="fas fa-list-ol" style="color:#7C3AED;"></i> Payment Steps
+      </div>
+      <ol class="instructions-list" id="instructionsList"></ol>
+
+      <!-- Waiting / polling status -->
+      <div class="poll-status" id="pollStatus">
+        <div class="poll-spinner"><i class="fas fa-circle-notch fa-spin"></i></div>
+        <div class="poll-text">Waiting for payment…</div>
+        <div class="poll-sub" id="pollSubText">
+          Once payment is completed, LearnHub will process it automatically.
+          This page checks every few seconds.
+        </div>
+        <div class="poll-timer" id="pollTimer">Checking in 15s</div>
+
+        <div style="background:#F0F9FF; border:1.5px solid #BAE6FD; border-radius:10px; padding:14px 16px; margin-top:16px; text-align:left;">
+          <div style="font-weight:800; font-size:0.8rem; color:#0369A1; margin-bottom:6px;">
+            <i class="fas fa-info-circle"></i> What happens next?
+          </div>
+          <ul style="list-style:none; padding:0; margin:0; font-size:0.8rem; color:#0C4A6E; font-weight:600; line-height:1.8;" id="whatNextList">
+          </ul>
+        </div>
+      </div>
+
+      <button class="btn-pay" style="background:#64748B; margin-top:16px;" onclick="window.location.href='student_dashboard.html'">
+        <i class="fas fa-arrow-left"></i> Back to Dashboard
+      </button>
+    </div>
+
+    <!-- STEP 4: Success -->
+    <div class="step-card" id="step4">
+      <div class="success-card">
+        <div class="success-icon"><i class="fas fa-check"></i></div>
+        <h2 id="successTitle">Payment Confirmed! 🎉</h2>
+        <p id="successSubtitle">Your payment has been received and processed.</p>
+        <div class="wallet-chip" id="walletChip">
+          <i class="fas fa-coins"></i>
+          <span>Wallet Balance: <strong id="walletBalDisplay">M0.00</strong></span>
+        </div>
+        <div id="successDetails" style="background:#EDE9FE; border-radius:12px; padding:16px; margin-bottom:20px; text-align:left;">
+          <!-- Populated by JS -->
+        </div>
+        <div id="bundleExpiryNote" style="font-size:0.8rem; color:#64748B; font-weight:600; margin-bottom:20px;"></div>
+        <button class="btn-pay" onclick="window.location.href='student_dashboard.html'">
+          <i class="fas fa-th-large"></i> Go to Dashboard
+        </button>
+      </div>
+    </div>
+
+  </div>
+
+  <script src="auth.js"></script>
+  <script src="payment_portal.js"></script>
+</body>
+</html>

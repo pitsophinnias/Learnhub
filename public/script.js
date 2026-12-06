@@ -863,10 +863,13 @@ async function confirmBooking() {
     }
     
     try {
+        // A logged-in student's booking is linked to their account
+        const studentToken = localStorage.getItem('studentToken');
         const response = await fetch('/api/bookings', {
             method: 'POST',
             headers: {
-                'Content-Type': 'application/json'
+                'Content-Type': 'application/json',
+                ...(studentToken && { 'Authorization': `Bearer ${studentToken}` })
             },
             body: JSON.stringify({
                 tutorId: parseInt(tutorId),

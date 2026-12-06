@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Solution Requests – LearnHub Admin</title>
+    <link rel="stylesheet" href="styles.css">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <style>
+        /* ── Request cards ── */
+        .req-grid { display:grid; gap:16px; }
+        .req-card {
+            background:white; border-radius:10px; padding:20px;
+            box-shadow:0 5px 15px rgba(0,0,0,0.08); transition:box-shadow .2s;
+        }
+        .req-card:hover { box-shadow:0 8px 24px rgba(0,0,0,0.12); }
+        .req-card.urgent { border-left:4px solid #f39c12; }
+        .req-header { display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:10px; margin-bottom:12px; }
+        .req-student { font-weight:bold; font-size:1rem; color:#2c3e50; }
+        .req-username { color:#888; font-weight:normal; }
+        .req-meta { font-size:0.82rem; color:#888; margin-top:3px; }
+        .req-subject { font-weight:bold; color:#334155; margin-bottom:4px; }
+        .req-desc { font-size:0.875rem; color:#555; margin:8px 0; line-height:1.6; }
+
+        /* ── Badges ── */
+        .badge {
+            padding:3px 10px; border-radius:20px;
+            font-size:0.72rem; font-weight:bold; text-transform:uppercase;
+        }
+        .badge-pending     { background:#fef9c3; color:#854d0e; }
+        .badge-in_progress { background:#dbeafe; color:#1e40af; }
+        .badge-fulfilled   { background:#d1fae5; color:#065f46; }
+        .badge-cancelled   { background:#f1f5f9; color:#64748b; }
+        .badge-type        { background:#ede9fe; color:#5b21b6; }
+        .badge-paid        { background:#d1fae5; color:#065f46; }
+
+        /* ── Images ── */
+        .req-images { display:flex; gap:8px; flex-wrap:wrap; margin:10px 0; }
+        .req-img {
+            width:80px; height:80px; object-fit:cover;
+            border-radius:6px; border:1px solid #ddd; cursor:pointer; transition:border-color .15s;
+        }
+        .req-img:hover { border-color:#7C3AED; }
+
+        /* ── Action buttons ── */
+        .req-actions { display:flex; gap:8px; flex-wrap:wrap; margin-top:14px; border-top:1px solid #f1f5f9; padding-top:14px; }
+        .btn-fulfill      { background:#27ae60; color:white; border:none; border-radius:5px; padding:8px 16px; font-weight:bold; font-size:0.82rem; cursor:pointer; }
+        .btn-fulfill:hover { background:#1e8449; }
+        .btn-progress      { background:#3498db; color:white; border:none; border-radius:5px; padding:8px 16px; font-weight:bold; font-size:0.82rem; cursor:pointer; }
+        .btn-progress:hover { background:#2980b9; }
+        .btn-cancel-req    { background:#f8f9fa; color:#e74c3c; border:1px solid #e74c3c; border-radius:5px; padding:8px 16px; font-weight:bold; font-size:0.82rem; cursor:pointer; }
+        .btn-cancel-req:hover { background:#fee2e2; }
+
+        /* ── Modals ── */
+        .modal-overlay-sol {
+            display:none; position:fixed; inset:0; background:rgba(0,0,0,0.5);
+            z-index:1000; align-items:center; justify-content:center;
+        }
+        .modal-overlay-sol.open { display:flex; }
+        .sol-modal {
+            background:white; border-radius:10px; padding:28px;
+            max-width:500px; width:90%;
+            box-shadow:0 10px 40px rgba(0,0,0,0.2);
+            max-height:90vh; overflow-y:auto;
+        }
+        .sol-modal h3 { font-size:1.1rem; font-weight:bold; margin-bottom:16px; color:#2c3e50; }
+        .fm-group { margin-bottom:14px; }
+        .fm-group label { display:block; font-weight:bold; font-size:0.82rem; color:#333; margin-bottom:5px; }
+        .fm-group input,
+        .fm-group select,
+        .fm-group textarea {
+            width:100%; padding:9px 12px; border:1px solid #ddd; border-radius:5px;
+            font-family:inherit; font-size:0.9rem; box-sizing:border-box; outline:none;
+            transition:border-color .15s;
+        }
+        .fm-group input:focus,
+        .fm-group select:focus,
+        .fm-group textarea:focus { border-color:#27ae60; }
+        .fm-group textarea { min-height:80px; resize:vertical; }
+        .price-suggestion {
+            background:#f0fdf4; border:1px solid #a7f3d0; border-radius:6px;
+            padding:10px 12px; font-size:0.82rem; color:#065f46; font-weight:bold; margin-bottom:12px;
+        }
+        .upload-zone {
+            border:2px dashed #ddd; border-radius:8px; padding:20px;
+            text-align:center; cursor:pointer; transition:border-color .15s;
+        }
+        .upload-zone:hover { border-color:#27ae60; }
+        .upload-zone i { font-size:1.5rem; color:#94a3b8; margin-bottom:6px; display:block; }
+        .upload-zone p { font-size:0.82rem; color:#888; font-weight:600; margin:0; }
+        .upload-filename { font-size:0.78rem; color:#7C3AED; font-weight:700; margin-top:6px; min-height:18px; }
+        .fm-actions { display:flex; gap:10px; margin-top:16px; }
+        .btn-fm-submit {
+            flex:1; padding:11px; background:#27ae60; color:white;
+            border:none; border-radius:6px; font-weight:bold; cursor:pointer; font-size:0.9rem;
+        }
+        .btn-fm-submit:hover { background:#1e8449; }
+        .btn-fm-submit:disabled { opacity:.5; cursor:not-allowed; }
+        .btn-fm-cancel {
+            padding:11px 20px; background:#f8f9fa; border:1px solid #ddd;
+            border-radius:6px; font-weight:bold; cursor:pointer; color:#666; font-size:0.9rem;
+        }
+        .fm-error { color:#e74c3c; font-size:0.82rem; font-weight:bold; margin-top:8px; display:none; }
+
+        /* ── Earnings tab ── */
+        .earnings-grid {
+            display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr));
+            gap:16px; margin-bottom:24px;
+        }
+        .earnings-val { font-size:1.8rem; font-weight:bold; color:#2c3e50; }
+        .earnings-lbl { font-size:0.78rem; color:#888; text-transform:uppercase; letter-spacing:0.04em; margin-top:4px; }
+        .btn-cashout {
+            background:linear-gradient(135deg,#27ae60,#1e8449); color:white;
+            border:none; border-radius:8px; padding:11px 24px;
+            font-weight:bold; font-size:0.9rem; cursor:pointer;
+        }
+        .btn-cashout:hover { opacity:.9; }
+        .paid-chip   { background:#d1fae5; color:#065f46; padding:2px 8px; border-radius:99px; font-size:0.72rem; font-weight:bold; }
+        .unpaid-chip { background:#fef9c3; color:#854d0e; padding:2px 8px; border-radius:99px; font-size:0.72rem; font-weight:bold; }
+
+        /* ── Image lightbox ── */
+        .img-lightbox {
+            display:none; position:fixed; inset:0; background:rgba(0,0,0,0.85);
+            z-index:2000; align-items:center; justify-content:center;
+        }
+        .img-lightbox.open { display:flex; }
+        .img-lightbox img { max-width:90vw; max-height:90vh; border-radius:8px; }
+        .lb-close {
+            position:absolute; top:20px; right:24px;
+            font-size:2rem; color:white; cursor:pointer; line-height:1;
+        }
+
+        /* ── Misc ── */
+        .solution-note {
+            background:#f0fdf4; border-radius:6px; padding:8px 12px;
+            margin-top:8px; font-size:0.82rem; color:#065f46; font-weight:600;
+        }
+        .fulfilled-by-line { margin-top:8px; font-size:0.82rem; color:#27ae60; font-weight:bold; }
+        .empty-state { text-align:center; padding:48px 20px; color:#aaa; }
+        .empty-state i { font-size:2rem; display:block; margin-bottom:10px; }
+    </style>
+</head>
+<body>
+
+<header>
+    <div class="container">
+        <h1><i class="fas fa-paper-plane"></i> Solution Requests</h1>
+        <p>Manage student solution requests and your earnings</p>
+    </div>
+</header>
+
+<nav class="admin-nav">
+    <div class="container">
+        <button class="menu-toggle" id="menuToggle" aria-label="Toggle menu">
+            <i class="fas fa-bars"></i>
+        </button>
+        <ul id="navMenu">
+            <li><a href="admin.html"><i class="fas fa-tachometer-alt"></i> Dashboard</a></li>
+            <li><a href="admin-announcements.html"><i class="fas fa-bullhorn"></i> Announcements</a></li>
+            <li><a href="admin-tutors.html"><i class="fas fa-chalkboard-teacher"></i> Tutors</a></li>
+            <li><a href="admin-subjects.html"><i class="fas fa-book-open"></i> Subjects</a></li>
+            <li><a href="admin-reviews.html"><i class="fas fa-star"></i> Reviews</a></li>
+            <li><a href="admin-payments.html"><i class="fas fa-credit-card"></i> Payments</a></li>
+            <li><a href="admin-solutions.html" class="active"><i class="fas fa-paper-plane"></i> Requests</a></li>
+            <li><a href="admin-archives.html"><i class="fas fa-archive"></i> Archives</a></li>
+            <li class="admin-login-item"><a href="index.html"><i class="fas fa-home"></i> Home</a></li>
+        </ul>
+    </div>
+</nav>
+<div class="menu-overlay" id="menuOverlay"></div>
+
+<main class="container" style="padding-top:28px; padding-bottom:60px;">
+
+    <!-- ── Top-level tabs ── -->
+    <div class="booking-tabs" style="margin-bottom:24px;">
+        <button class="tab-btn active" onclick="switchTab('requests', this)">
+            <i class="fas fa-inbox"></i> Requests
+            <span id="pendingCount" style="background:rgba(255,255,255,0.3); border-radius:99px; padding:1px 8px; font-size:0.8rem; margin-left:4px;">0</span>
+        </button>
+        <button class="tab-btn" onclick="switchTab('earnings', this)">
+            <i class="fas fa-coins"></i> My Earnings
+        </button>
+    </div>
+
+    <!-- ══════════════════════════════════
+         REQUESTS PANEL
+    ══════════════════════════════════ -->
+    <div id="panelRequests">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px; flex-wrap:wrap; gap:10px;">
+            <div class="booking-tabs">
+                <button class="tab-btn active" onclick="filterRequests('pending', this)">Pending</button>
+                <button class="tab-btn" onclick="filterRequests('in_progress', this)">In Progress</button>
+                <button class="tab-btn" onclick="filterRequests('fulfilled', this)">Fulfilled</button>
+                <button class="tab-btn" onclick="filterRequests('', this)">All</button>
+            </div>
+            <a href="#" class="btn" onclick="loadRequests(); return false;" style="padding:8px 16px; font-size:0.85rem;">
+                <i class="fas fa-sync-alt"></i> Refresh
+            </a>
+        </div>
+
+        <div class="req-grid" id="reqGrid">
+            <div class="empty-state">
+                <i class="fas fa-spinner fa-spin"></i>
+                <p style="font-weight:600;">Loading…</p>
+            </div>
+        </div>
+    </div>
+
+    <!-- ══════════════════════════════════
+         EARNINGS PANEL
+    ══════════════════════════════════ -->
+    <div id="panelEarnings" style="display:none;">
+
+        <div class="earnings-grid">
+            <div class="announcement-card" style="text-align:center;">
+                <div class="earnings-val" id="eAvailable">M—</div>
+                <div class="earnings-lbl">Available to Cash Out</div>
+            </div>
+            <div class="announcement-card" style="text-align:center;">
+                <div class="earnings-val" id="eTotal">M—</div>
+                <div class="earnings-lbl">Total Earned (Lifetime)</div>
+            </div>
+            <div class="announcement-card" style="text-align:center;">
+                <div class="earnings-val" id="eCashedOut">M—</div>
+                <div class="earnings-lbl">Total Cashed Out</div>
+            </div>
+            <div class="announcement-card" style="text-align:center;">
+                <div class="earnings-val" id="eFulfilled">—</div>
+                <div class="earnings-lbl">Requests Fulfilled</div>
+            </div>
+        </div>
+
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px; flex-wrap:wrap; gap:10px;">
+            <h2 style="margin:0;"><i class="fas fa-history" style="color:#27ae60;"></i> My Fulfilled Requests</h2>
+            <button class="btn-cashout" onclick="openCashoutModal()">
+                <i class="fas fa-money-bill-wave"></i> Request Cashout
+            </button>
+        </div>
+
+        <div style="overflow-x:auto;">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Student</th>
+                        <th>Type</th>
+                        <th>Subject</th>
+                        <th>Price</th>
+                        <th>Student Paid</th>
+                        <th>Your Earnings (75%)</th>
+                        <th>Fulfilled At</th>
+                    </tr>
+                </thead>
+                <tbody id="earningsTbody">
+                    <tr><td colspan="7" style="text-align:center; padding:24px; color:#aaa;">Loading…</td></tr>
+                </tbody>
+            </table>
+        </div>
+
+        <h2 style="margin-top:32px;"><i class="fas fa-money-check-alt" style="color:#3498db;"></i> Cashout History</h2>
+        <div style="overflow-x:auto;">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Date</th>
+                        <th>Amount</th>
+                        <th>Method</th>
+                        <th>Status</th>
+                    </tr>
+                </thead>
+                <tbody id="cashoutTbody">
+                    <tr><td colspan="4" style="text-align:center; padding:24px; color:#aaa;">Loading…</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <section class="logout-section container">
+        <button class="btn" style="background:#e74c3c;"
+            onclick="localStorage.removeItem('adminToken'); window.location.href='admin_login.html';">
+            <i class="fas fa-sign-out-alt"></i> Logout
+        </button>
+    </section>
+
+</main>
+
+<!-- ══════════════════════════════════
+     FULFILL MODAL
+══════════════════════════════════ -->
+<div class="modal-overlay-sol" id="fulfillModal">
+    <div class="sol-modal">
+        <h3><i class="fas fa-check-circle" style="color:#27ae60;"></i> Fulfill Request</h3>
+
+        <div class="price-suggestion" id="fmPriceSuggestion">
+            <i class="fas fa-lightbulb"></i> Loading suggested price…
+        </div>
+
+        <div class="fm-group">
+            <label for="fmPrice">Final Price (M) <span style="color:#e74c3c;">*</span></label>
+            <input type="number" id="fmPrice" min="1" step="0.50" placeholder="e.g. 10.00">
+        </div>
+
+        <div class="fm-group">
+            <label>Upload Solution File <span style="color:#e74c3c;">*</span></label>
+            <div class="upload-zone" onclick="document.getElementById('fmFile').click()">
+                <i class="fas fa-cloud-upload-alt"></i>
+                <p>Click to upload — PDF, image, or video (max 100MB)</p>
+                <p class="upload-filename" id="fmFileName"></p>
+            </div>
+            <input type="file" id="fmFile" style="display:none"
+                accept=".pdf,.jpg,.jpeg,.png,.mp4,.mov,.docx"
+                onchange="document.getElementById('fmFileName').textContent = this.files[0]?.name || ''">
+        </div>
+
+        <div class="fm-group">
+            <label for="fmNote">Note to Student <span style="color:#94a3b8; font-weight:normal;">(optional)</span></label>
+            <textarea id="fmNote" placeholder="Optional message about the solution…"></textarea>
+        </div>
+
+        <div class="fm-actions">
+            <button class="btn-fm-submit" id="fmSubmitBtn" onclick="submitFulfill()">
+                <i class="fas fa-check"></i> Submit Solution
+            </button>
+            <button class="btn-fm-cancel" onclick="closeFulfillModal()">Cancel</button>
+        </div>
+        <div class="fm-error" id="fmError"></div>
+    </div>
+</div>
+
+<!-- ══════════════════════════════════
+     IMAGE LIGHTBOX
+══════════════════════════════════ -->
+<div class="img-lightbox" id="imgModal" onclick="this.classList.remove('open')">
+    <span class="lb-close" onclick="document.getElementById('imgModal').classList.remove('open')">×</span>
+    <img id="imgModalSrc" src="" alt="Question image">
+</div>
+
+<!-- ══════════════════════════════════
+     CASHOUT MODAL
+══════════════════════════════════ -->
+<div class="modal-overlay-sol" id="cashoutModal">
+    <div class="sol-modal">
+        <h3><i class="fas fa-money-bill-wave" style="color:#27ae60;"></i> Request Cashout</h3>
+        <p style="font-size:0.875rem; color:#666; margin-bottom:16px;">
+            Available balance: <strong id="coAvailable">M0.00</strong>
+        </p>
+
+        <div class="fm-group">
+            <label for="coAmount">Amount to Cash Out (M)</label>
+            <input type="number" id="coAmount" min="1" step="0.50" placeholder="e.g. 100.00">
+        </div>
+        <div class="fm-group">
+            <label for="coMethod">Payment Method</label>
+            <select id="coMethod">
+                <option value="">Select method…</option>
+                <option value="mpesa">Mpesa</option>
+                <option value="ecocash">EcoCash</option>
+                <option value="bank">Bank Transfer</option>
+            </select>
+        </div>
+        <div class="fm-group">
+            <label for="coNumber">Phone / Account Number</label>
+            <input type="text" id="coNumber" placeholder="e.g. 56123456">
+        </div>
+
+        <div class="fm-actions">
+            <button class="btn-fm-submit" onclick="submitCashout()">
+                <i class="fas fa-paper-plane"></i> Submit Request
+            </button>
+            <button class="btn-fm-cancel" onclick="document.getElementById('cashoutModal').classList.remove('open')">
+                Cancel
+            </button>
+        </div>
+        <div class="fm-error" id="coError"></div>
+    </div>
+</div>
+
+<script src="admin-solutions.js"></script>
+<script src="admin-common.js"></script>
+</body>
+</html>
