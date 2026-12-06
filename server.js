@@ -197,7 +197,7 @@ app.use('/api/payment',   paymentRoutes(pool, authenticateStudent, authenticateT
 app.use('/api/solutions', solutionRoutes(pool, authenticateStudent, authenticateToken));
 
 // ── AI Question Generation Proxy ──────────────────────────────────
-// Routes: POST /api/ai/generate  POST /api/ai/recommend  POST /api/ai/warmup
+// Routes: POST /api/ai/chat  POST /api/ai/generate  POST /api/ai/recommend
 // Calls HuggingFace server-side so the browser never hits CORS issues.
 // Students only: every call spends Hugging Face credits.
 app.use('/api/ai', authenticateStudent, aiRoutes);

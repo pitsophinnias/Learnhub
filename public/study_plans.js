@@ -873,19 +873,20 @@ async function openCheckinQuiz(planArg) {
     }
 
     // ── Static bank fallback ────────────────────────────────────
+    // Only this plan's subject: a shorter quiz is better than one that
+    // marks the student on another subject's questions.
     if (questions.length < QUIZ_TOTAL) {
-        const pool    = QUESTION_BANK.filter(q => q.subject === subject);
-        const shuffled = shuffleArr([...pool]);
-        const staticQs = shuffled.slice(0, QUIZ_TOTAL - questions.length);
-
-        // Pad with other subjects if still not enough
-        if (staticQs.length + questions.length < QUIZ_TOTAL) {
-            const extra = shuffleArr(QUESTION_BANK.filter(q => q.subject !== subject));
-            while ((staticQs.length + questions.length) < QUIZ_TOTAL && extra.length) {
-                staticQs.push(extra.shift());
-            }
-        }
+        const pool     = QUESTION_BANK.filter(q => q.subject === subject);
+        const staticQs = shuffleArr([...pool]).slice(0, QUIZ_TOTAL - questions.length);
         questions = [...questions, ...staticQs];
+    }
+
+    if (questions.length === 0) {
+        document.getElementById('quizQNum').textContent     = '';
+        document.getElementById('quizQCounter').textContent = 'No questions';
+        document.getElementById('quizQText').textContent    =
+            `No practice questions are available for ${subject} right now. Please try again later.`;
+        return;
     }
 
     quizState = { plan, questions, current: 0, score: 0, correct: 0, timerInterval: null };
