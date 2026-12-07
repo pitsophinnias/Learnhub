@@ -1,11 +1,13 @@
 // =============================================
 // LearnHub — AI Proxy Routes  (ai_routes.js)
-// Uses the NEW HuggingFace Inference Providers
-// router (router.huggingface.co) — OpenAI-
-// compatible chat completions API.
+// Uses the HuggingFace Inference Providers
+// router (router.huggingface.co) by default,
+// an OpenAI-compatible chat completions API.
 //
-// Free tier: ~1,000 requests/day, no local
-// download, no GPU needed, no extra cost.
+// Every call spends the HF account's
+// Inference Providers credits. When they run
+// out, HF answers 402 and the AI features
+// fall back to the built-in question banks.
 //
 // Mount in server.js (already done):
 //   const aiRoutes = require('./ai_routes');
@@ -14,24 +16,18 @@
 
 const express = require('express');
 const https   = require('https');
+const http    = require('http');
 const router  = express.Router();
 
 // ── Config ────────────────────────────────────────────────────────
-// The new HF router — OpenAI-compatible chat completions endpoint.
-const HF_HOST  = 'router.huggingface.co';
-const HF_PATH  = '/v1/chat/completions';
-const HF_TOKEN = process.env.HF_TOKEN;
+// Any OpenAI-compatible chat completions endpoint works. By default this
+// is the HuggingFace router, authenticated with HF_TOKEN. To use another
+// provider, set AI_API_URL, AI_API_KEY and AI_MODEL in .env.
+const AI_URL   = new URL(process.env.AI_API_URL || 'https://router.huggingface.co/v1/chat/completions');
+const AI_KEY   = process.env.AI_API_KEY || process.env.HF_TOKEN;
+const AI_MODEL = process.env.AI_MODEL || process.env.HF_MODEL || 'meta-llama/Llama-3.1-8B-Instruct';
 
-// Model to use. Mistral-7B-Instruct-v0.3 is free-tier, well-supported,
-// and excellent at structured MCQ generation with our prompt format.
-// Alternatives if this hits rate limits:
-//   'meta-llama/Meta-Llama-3.1-8B-Instruct'
-//   'Qwen/Qwen2.5-7B-Instruct'
-// meta-llama/Llama-3.1-8B-Instruct is confirmed free on the HF router.
-// Fallback chain if it ever hits rate limits:
-//   'Qwen/Qwen2.5-7B-Instruct'
-//   'HuggingFaceTB/SmolLM3-3B'
-const HF_MODEL = process.env.HF_MODEL || 'meta-llama/Llama-3.1-8B-Instruct';
+if (!AI_KEY) console.warn('[AI Proxy] No AI key set (HF_TOKEN or AI_API_KEY). AI features will be unavailable.');
 
 // ── Difficulty labels ─────────────────────────────────────────────
 const DIFF_LABEL = {
@@ -40,12 +36,20 @@ const DIFF_LABEL = {
     'exam-style': 'Exam-Style',
 };
 
-// ── Internal: POST to HF router (chat completions) ────────────────
+// Errors that no retry will fix. The client stops asking when it sees one.
+const FATAL = ['ai_quota', 'ai_auth', 'ai_not_configured'];
+function aiError(code, detail) {
+    const err = new Error(detail);
+    err.code = code;
+    return err;
+}
+
+// ── Internal: POST to the provider (chat completions) ─────────────
 function callHF(messages) {
     return new Promise((resolve, reject) => {
-        if (!HF_TOKEN) return reject(new Error('HF_TOKEN is not set'));
+        if (!AI_KEY) return reject(aiError('ai_not_configured', 'No AI key is set'));
         const body = JSON.stringify({
-            model:       HF_MODEL,
+            model:       AI_MODEL,
             messages:    messages,
             max_tokens:  400,
             temperature: 0.75,
@@ -53,12 +57,10 @@ function callHF(messages) {
             stream:      false,
         });
 
-        const req = https.request({
-            hostname: HF_HOST,
-            path:     HF_PATH,
+        const req = (AI_URL.protocol === 'http:' ? http : https).request(AI_URL, {
             method:   'POST',
             headers: {
-                'Authorization': `Bearer ${HF_TOKEN}`,
+                'Authorization': `Bearer ${AI_KEY}`,
                 'Content-Type':  'application/json',
                 'Content-Length': Buffer.byteLength(body),
             },
@@ -66,7 +68,16 @@ function callHF(messages) {
             let data = '';
             res.on('data', chunk => { data += chunk; });
             res.on('end', () => {
-                console.log(`[AI Proxy] HF router: HTTP ${res.statusCode} (${data.length} bytes)`);
+                console.log(`[AI Proxy] ${AI_URL.hostname}: HTTP ${res.statusCode} (${data.length} bytes)`);
+
+                // No credits left on the account: retrying will not help
+                if (res.statusCode === 402) {
+                    return reject(aiError('ai_quota', `Provider 402: ${data.slice(0, 200)}`));
+                }
+                // Key missing, wrong or without inference permission
+                if (res.statusCode === 401 || res.statusCode === 403) {
+                    return reject(aiError('ai_auth', `Provider ${res.statusCode}: ${data.slice(0, 200)}`));
+                }
 
                 if (res.statusCode === 503) {
                     let parsed = {};
@@ -271,18 +282,24 @@ router.post('/chat', (req, res, next) => {
     } catch (err) {
         req.refundUse();
         console.error('[AI Proxy] Chat error:', err.message);
-        res.status(503).json({ error: 'unavailable' });
+        res.status(503).json({ error: FATAL.includes(err.code) ? err.code : 'unavailable' });
     }
 });
 
 // ── POST /api/ai/generate ─────────────────────────────────────────
 router.post('/generate', limit('questions'), async (req, res) => {
-    const { subject, difficulty, previousQuestions } = req.body || {};
-    if (!subject || !difficulty) {
-        return res.status(400).json({ error: 'subject and difficulty are required' });
+    const { subject, difficulty } = req.body || {};
+    const previousQuestions = req.body?.previousQuestions || [];
+    const valid = typeof subject === 'string' && subject.trim() && subject.length <= 60 &&
+        Object.hasOwn(DIFF_LABEL, difficulty) &&
+        Array.isArray(previousQuestions) && previousQuestions.length <= 20 &&
+        previousQuestions.every(q => typeof q === 'string' && q.length <= 1000);
+    if (!valid) {
+        req.refundUse();
+        return res.status(400).json({ error: 'subject, difficulty or previousQuestions is invalid' });
     }
 
-    console.log(`[AI Proxy] /generate  subject=${subject}  difficulty=${difficulty}  model=${HF_MODEL}  prev=${(previousQuestions||[]).length}`);
+    console.log(`[AI Proxy] /generate  subject=${subject}  difficulty=${difficulty}  model=${AI_MODEL}  prev=${(previousQuestions||[]).length}`);
 
     const messages = [
         { role: 'system', content: SYSTEM_PROMPT },
@@ -302,6 +319,12 @@ router.post('/generate', limit('questions'), async (req, res) => {
         return res.json(parsed);
 
     } catch (err) {
+        // A failed request should not use up the student's daily allowance
+        req.refundUse();
+        if (FATAL.includes(err.code)) {
+            console.error('[AI Proxy] AI unavailable:', err.message);
+            return res.status(503).json({ error: err.code });
+        }
         if (err.message === 'model_loading') {
             console.warn(`[AI Proxy] Model loading — retry in ${err.retryAfter}s`);
             return res.status(503).json({ error: 'model_loading', retryAfter: err.retryAfter });
@@ -311,7 +334,7 @@ router.post('/generate', limit('questions'), async (req, res) => {
             return res.status(429).json({ error: 'rate_limited' });
         }
         console.error('[AI Proxy] Error:', err.message);
-        return res.status(500).json({ error: err.message });
+        return res.status(502).json({ error: 'ai_error' });
     }
 });
 
@@ -335,36 +358,4 @@ router.post('/recommend', limit('questions'), async (req, res) => {
     }
 });
 
-// ── POST /api/ai/warmup ───────────────────────────────────────────
-// Sends a tiny chat message to wake up the model on HF infrastructure.
-router.post('/warmup', limit('questions'), (req, res) => {
-    res.json({ status: 'pinging' });
-
-    const body = JSON.stringify({
-        model:      HF_MODEL,
-        messages:   [{ role: 'user', content: 'Hi' }],
-        max_tokens: 1,
-        stream:     false,
-    });
-
-    const req2 = https.request({
-        hostname: HF_HOST,
-        path:     HF_PATH,
-        method:   'POST',
-        headers: {
-            'Authorization':  `Bearer ${HF_TOKEN}`,
-            'Content-Type':   'application/json',
-            'Content-Length': Buffer.byteLength(body),
-        },
-    }, (r) => {
-        r.resume();
-        console.log(`[AI Proxy] Warm-up → HF router HTTP ${r.statusCode}`);
-    });
-
-    req2.on('error', e => console.warn('[AI Proxy] Warm-up failed (non-fatal):', e.message));
-    req2.setTimeout(15_000, () => req2.destroy());
-    req2.write(body);
-    req2.end();
-});
-
-module.exports = router;
+module.exports = router;

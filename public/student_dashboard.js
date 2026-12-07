@@ -507,6 +507,8 @@ async function sendChat() {
             reply = `You have used your ${data.limit} questions for today. Please come back tomorrow.`;
         } else if (res.status === 401 || res.status === 403) {
             reply = 'Your session has ended. Please log in again.';
+        } else if (['ai_quota', 'ai_auth', 'ai_not_configured'].includes(data.error)) {
+            reply = 'The AI Tutor is switched off for now. Please try again later, or ask a tutor.';
         } else {
             reply = 'The AI Tutor is unavailable right now. Please try again later.';
         }

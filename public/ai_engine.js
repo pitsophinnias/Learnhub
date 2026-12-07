@@ -49,7 +49,17 @@ const AI_ENGINE = (() => {
     // POST /api/ai/generate  { subject, difficulty, previousQuestions }
     // Returns { question, options[], correct, explanation, source }
     // or throws on error.
-    async function _callProxy(subject, difficulty, previousQuestions = []) {
+    // Errors that no retry will fix: stop the whole batch on these.
+    const FATAL = ['ai_quota', 'ai_auth', 'ai_not_configured', 'daily_limit', 'session'];
+    const MAX_WAITS = 2;   // retries after a 503 "model loading" or 429 rate limit
+
+    function _fatal(code, message) {
+        const err = new Error(message);
+        err.code = code;
+        return err;
+    }
+
+    async function _callProxy(subject, difficulty, previousQuestions = [], waits = 0) {
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), INFER_TIMEOUT);
         _log.ai(`→ POST ${PROXY_URL}  subject=${subject}  difficulty=${difficulty}  prev=${previousQuestions.length}`);
@@ -66,23 +76,23 @@ const AI_ENGINE = (() => {
             clearTimeout(timer);
             _log.ai(`← HTTP ${res.status} in ${Date.now() - t0}ms`);
 
-            if (res.status === 503) {
-                // Server is waiting for HF model to warm up
-                const body = await res.json().catch(() => ({}));
-                const wait = Math.min((body.retryAfter || 20) * 1000, 60_000);
-                _log.warn(`Model loading (503). Waiting ${wait / 1000}s then retrying…`);
-                await _sleep(wait);
-                return _callProxy(subject, difficulty);
+            if (res.status === 401 || res.status === 403) {
+                throw _fatal('session', 'Student session has ended');
             }
 
-            if (res.status === 429) {
-                // The daily limit will not clear by retrying
-                const info = await res.clone().json().catch(() => ({}));
-                if (info.error === 'daily_limit') throw new Error('Daily AI question limit reached');
-
-                _log.warn('Rate limited (429). Waiting 6s then retrying…');
-                await _sleep(6000);
-                return _callProxy(subject, difficulty);
+            if (res.status === 503 || res.status === 429) {
+                const body = await res.json().catch(() => ({}));
+                if (FATAL.includes(body.error)) {
+                    throw _fatal(body.error, `AI unavailable (${body.error})`);
+                }
+                if (waits >= MAX_WAITS) throw new Error(`Proxy ${res.status}: gave up after ${waits} retries`);
+                // 503: the model is loading. 429: the provider is rate limiting.
+                const wait = res.status === 503
+                    ? Math.min((body.retryAfter || 20) * 1000, 60_000)
+                    : 6000;
+                _log.warn(`HTTP ${res.status}. Waiting ${wait / 1000}s then retrying…`);
+                await _sleep(wait);
+                return _callProxy(subject, difficulty, previousQuestions, waits + 1);
             }
 
             if (!res.ok) {
@@ -141,6 +151,7 @@ const AI_ENGINE = (() => {
                     }
 
                     q.difficulty = difficulty;
+                    q.subject    = subject;
                     q.source     = 'ai';
                     results.push(q);
                     generatedStems.push(q.question);
@@ -148,6 +159,11 @@ const AI_ENGINE = (() => {
                     accepted = true;
 
                 } catch (err) {
+                    if (FATAL.includes(err.code)) {
+                        _log.warn(`AI unavailable (${err.code}) — stopping the batch, the static bank will be used.`);
+                        if (onProgress) onProgress(count, count);
+                        return results;
+                    }
                     // 422 means the server rejected the question (e.g. diagram reference) — retry
                     if (err.message && err.message.includes('422')) {
                         _log.warn(`Q${i + 1} attempt ${attempts}: server rejected question (diagram/parse) — retrying`);
@@ -194,19 +210,6 @@ const AI_ENGINE = (() => {
         }
     }
 
-    // ── Public: warm the model via the proxy ─────────────────────
-    async function warmUp() {
-        try {
-            const res = await fetch('/api/ai/warmup', { method: 'POST', headers: { 'Authorization': 'Bearer ' + localStorage.getItem('studentToken') } });
-            if (res.ok) _log.ok('Model warm-up ping sent via proxy.');
-            else        _log.warn(`Warm-up returned HTTP ${res.status} — non-fatal.`);
-        } catch (_) {
-            _log.warn('Warm-up failed (server may not be running yet) — non-fatal.');
-        }
-    }
-
-    return { generateMCQ, generateBatch, recommendResource, warmUp };
+    return { generateMCQ, generateBatch, recommendResource };
 
 })();
-
-AI_ENGINE.warmUp();
