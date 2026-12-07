@@ -111,6 +111,7 @@
       sData.coreBundleActive  = profile.core_bundle_active;
       sData.bundleActivatedAt = profile.activated_at || null;
       sData.pointsBalance     = profile.points_balance;
+      if (typeof profile.free_exam_used === 'boolean') sData.freeExamUsed = profile.free_exam_used;
       sData.cashBalance       = parseFloat(profile.cash_balance || 0);
       localStorage.setItem(key, JSON.stringify(sData));
 

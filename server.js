@@ -1722,7 +1722,8 @@ app.get('/api/student/profile', authenticateStudent, async (req, res) => {
                     s.avatar_initials, s.points_balance,
                     COALESCE(s.cash_balance, 0) AS cash_balance,
                     COALESCE(cb.is_active, false) AS core_bundle_active,
-                    cb.activated_at
+                    cb.activated_at,
+                    ${FREE_GAME_USED_SQL} AS free_exam_used
              FROM students s
              LEFT JOIN core_bundle_status cb ON cb.student_id = s.id
              WHERE s.id = $1`,
@@ -1776,33 +1777,88 @@ app.post('/api/student/free-exam-used', authenticateStudent, async (req, res) =>
 // ── Study Plans ───────────────────────────────
 app.use('/api/student/study-plans', studyPlanRoutes(pool, authenticateStudent));
 
-// ── Record exam session ───────────────────────
-app.post('/api/student/exam-sessions', authenticateStudent, async (req, res) => {
-    try {
-        const { subject, difficulty, score, correct, totalQs, bestStreak, avgTimeSec, pointsEarned } = req.body;
-        const studentId = req.student.id;
+// ── Exam Arena ────────────────────────────────
+// Subjects and difficulties offered in public/exam_arena.js
+const ARENA_SUBJECTS     = ['Mathematics', 'Physics', 'Chemistry', 'Biology', 'ICT'];
+const ARENA_DIFFICULTIES = ['basic', 'application', 'exam-style'];
+const ARENA_MAX_QS       = 10;
+const ARENA_MAX_PER_Q    = 25;   // 10 base + 5 time bonus + 10 streak bonus
 
-        const result = await pool.query(
+// True when the student may still play a free game (no bundle, none played yet)
+const BUNDLE_ACTIVE_SQL = `EXISTS (SELECT 1 FROM core_bundle_status cb
+                                   WHERE cb.student_id = s.id AND cb.is_active
+                                     AND (cb.expires_at IS NULL OR cb.expires_at > NOW()))`;
+const FREE_GAME_USED_SQL = `(s.free_exam_used OR EXISTS (SELECT 1 FROM exam_sessions e WHERE e.student_id = s.id))`;
+
+// ── Record exam session ───────────────────────
+// The game runs in the browser, so the result is client-reported. The server
+// checks that it is possible for the subject and difficulty, works out the
+// points itself, and records everything in one transaction.
+app.post('/api/student/exam-sessions', authenticateStudent, async (req, res) => {
+    const b = req.body || {};
+    const int = v => Number.isInteger(v) ? v : NaN;
+    const subject    = b.subject;
+    const difficulty = b.difficulty;
+    const totalQs    = int(b.totalQs);
+    const correct    = int(b.correct);
+    const score      = int(b.score);
+    const bestStreak = int(b.bestStreak ?? 0);
+    const avgTimeSec = b.avgTimeSec == null ? null : Number(b.avgTimeSec);
+
+    const valid = ARENA_SUBJECTS.includes(subject) &&
+        ARENA_DIFFICULTIES.includes(difficulty) &&
+        totalQs >= 1 && totalQs <= ARENA_MAX_QS &&
+        correct >= 0 && correct <= totalQs &&
+        score >= correct * 10 && score <= correct * ARENA_MAX_PER_Q &&
+        bestStreak >= 0 && bestStreak <= correct &&
+        (avgTimeSec === null || (Number.isFinite(avgTimeSec) && avgTimeSec >= 0 && avgTimeSec <= 120));
+    if (!valid) return res.status(400).json({ error: 'Invalid exam result' });
+
+    const pointsEarned = Math.round(score / 10);
+    const studentId    = req.student.id;
+    const client = await pool.connect();
+    try {
+        await client.query('BEGIN');
+
+        // Lock the student row so two results cannot both use the free game
+        const access = await client.query(
+            `SELECT ${BUNDLE_ACTIVE_SQL} AS bundle_active, ${FREE_GAME_USED_SQL} AS free_used
+             FROM students s WHERE s.id = $1 AND s.is_active FOR UPDATE`,
+            [studentId]
+        );
+        if (!access.rows[0]) {
+            await client.query('ROLLBACK');
+            return res.status(404).json({ error: 'Student not found' });
+        }
+        const { bundle_active, free_used } = access.rows[0];
+        if (!bundle_active && free_used) {
+            await client.query('ROLLBACK');
+            return res.status(403).json({ error: 'free_game_used' });
+        }
+
+        const result = await client.query(
             `INSERT INTO exam_sessions
                 (student_id, subject, difficulty, score, correct, total_qs, best_streak, avg_time_sec, points_earned)
              VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
-            [studentId, subject, difficulty, score, correct, totalQs || 10, bestStreak || 0, avgTimeSec || null, pointsEarned || 0]
+            [studentId, subject, difficulty, score, correct, totalQs, bestStreak, avgTimeSec, pointsEarned]
         );
 
+        await client.query(
+            `UPDATE students SET free_exam_used = true,
+                                 points_balance = points_balance + $1
+             WHERE id = $2`,
+            [pointsEarned, studentId]
+        );
         if (pointsEarned > 0) {
-            await pool.query(
-                'UPDATE students SET points_balance = points_balance + $1 WHERE id = $2',
-                [pointsEarned, studentId]
-            );
-            await pool.query(
+            await client.query(
                 `INSERT INTO points_ledger (student_id, delta, source, reference_id, note)
                  VALUES ($1, $2, 'exam_game', $3, $4)`,
                 [studentId, pointsEarned, result.rows[0].id, `${subject} ${difficulty} game`]
             );
         }
 
-        // Upsert leaderboard entry
-        await pool.query(
+        // Overall leaderboard (all subjects). Per-subject boards come from exam_sessions.
+        await client.query(
             `INSERT INTO leaderboard_entries
                 (student_id, total_score, best_score, games_played, best_streak, last_subject, last_played)
              VALUES ($1,$2,$2,1,$3,$4,NOW())
@@ -1814,43 +1870,61 @@ app.post('/api/student/exam-sessions', authenticateStudent, async (req, res) => 
                 last_subject = $4,
                 last_played  = NOW(),
                 updated_at   = NOW()`,
-            [studentId, score, bestStreak || 0, subject]
+            [studentId, score, bestStreak, subject]
         );
 
-        res.status(201).json({ message: 'Session recorded' });
+        await client.query('COMMIT');
+        res.status(201).json({ message: 'Session recorded', pointsEarned });
     } catch (error) {
+        await client.query('ROLLBACK').catch(() => {});
         console.error('Record exam session error:', error.message);
         res.status(500).json({ error: 'Error recording session' });
+    } finally {
+        client.release();
     }
 });
 
 // ── Leaderboard ───────────────────────────────
+// No subject (or 'all'): overall totals. With a subject: totals from that
+// subject's games only, so one subject's results never show on another's board.
 app.get('/api/student/leaderboard', async (req, res) => {
+    const { subject } = req.query;
     try {
-        const { subject } = req.query;
-
-        let query = `
-            SELECT s.username, s.full_name, s.avatar_initials,
-                   COALESCE(le.total_score, 0)  AS total_score,
-                   COALESCE(le.best_score, 0)   AS best_score,
-                   COALESCE(le.games_played, 0) AS games_played,
-                   COALESCE(le.best_streak, 0)  AS best_streak,
-                   le.last_subject
-            FROM students s
-            LEFT JOIN leaderboard_entries le ON le.student_id = s.id
-            WHERE s.is_active = true
-              AND COALESCE(le.games_played, 0) > 0
-        `;
-
-        const params = [];
         if (subject && subject !== 'all') {
-            params.push(subject);
-            query += ` AND le.last_subject = $${params.length}`;
+            if (!ARENA_SUBJECTS.includes(subject)) {
+                return res.status(400).json({ error: 'Unknown subject' });
+            }
+            const result = await pool.query(
+                `SELECT s.username, s.full_name, s.avatar_initials,
+                        SUM(e.score)::int       AS total_score,
+                        MAX(e.score)            AS best_score,
+                        COUNT(*)::int           AS games_played,
+                        MAX(e.best_streak)      AS best_streak,
+                        e.subject               AS last_subject
+                 FROM exam_sessions e
+                 JOIN students s ON s.id = e.student_id
+                 WHERE s.is_active = true AND e.subject = $1
+                 GROUP BY s.id, e.subject
+                 ORDER BY total_score DESC
+                 LIMIT 20`,
+                [subject]
+            );
+            return res.json(result.rows);
         }
 
-        query += ' ORDER BY total_score DESC LIMIT 20';
-
-        const result = await pool.query(query, params);
+        const result = await pool.query(
+            `SELECT s.username, s.full_name, s.avatar_initials,
+                    COALESCE(le.total_score, 0)  AS total_score,
+                    COALESCE(le.best_score, 0)   AS best_score,
+                    COALESCE(le.games_played, 0) AS games_played,
+                    COALESCE(le.best_streak, 0)  AS best_streak,
+                    le.last_subject
+             FROM students s
+             LEFT JOIN leaderboard_entries le ON le.student_id = s.id
+             WHERE s.is_active = true
+               AND COALESCE(le.games_played, 0) > 0
+             ORDER BY total_score DESC LIMIT 20`
+        );
         res.json(result.rows);
     } catch (error) {
         console.error('Leaderboard error:', error.message);

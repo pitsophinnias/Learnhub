@@ -392,11 +392,14 @@
             </div>`;
 
         let entries = [];
+        let apiOk   = false;
 
-        // Try the live API first
+        // Try the live API first. A subject board only counts that subject's games.
         try {
-            const res  = await fetch('/api/student/leaderboard');
+            const qs   = subjectFilter === 'all' ? '' : '?subject=' + encodeURIComponent(subjectFilter);
+            const res  = await fetch('/api/student/leaderboard' + qs);
             if (res.ok) {
+                apiOk = true;
                 const data = await res.json();
                 entries = data.map(row => ({
                     name:    row.full_name,
@@ -411,8 +414,19 @@
             // API not reachable — fall through to localStorage fallback
         }
 
-        // localStorage fallback: collect all registered students' scores
-        if (entries.length === 0) {
+        // This student's own results for the board being shown
+        const mySessions = (sd.examSessions || []).filter(s =>
+            subjectFilter === 'all' || s.subject === subjectFilter);
+        const myLocal = {
+            score: subjectFilter === 'all'
+                ? (sd.totalScore || 0)
+                : mySessions.reduce((t, s) => t + (s.score || 0), 0),
+            games: subjectFilter === 'all' ? (sd.totalGamesPlayed || 0) : mySessions.length,
+            subject: subjectFilter === 'all' ? (sd.lastSubject || state.selectedSubject) : subjectFilter,
+        };
+
+        // localStorage fallback, only when the server could not be reached
+        if (!apiOk && subjectFilter === 'all') {
             const registeredStudents = JSON.parse(localStorage.getItem('registeredStudents') || '[]');
             const DEMO_STUDENTS = [
                 { id:1, username:'student1',       fullName:'Mpho Mokoena',  avatar:'MP' },
@@ -437,22 +451,15 @@
 
         // Always include current user if they have played, even if not in list
         const alreadyIn = entries.some(e => e.isMe);
-        if (!alreadyIn && (sd.totalGamesPlayed || 0) > 0) {
+        if (!alreadyIn && myLocal.games > 0) {
             entries.push({
                 name:    session.fullName,
                 avatar:  session.avatar,
-                score:   sd.totalScore || 0,
-                subject: sd.lastSubject || state.selectedSubject,
-                games:   sd.totalGamesPlayed || 0,
+                score:   myLocal.score,
+                subject: myLocal.subject,
+                games:   myLocal.games,
                 isMe:    true,
             });
-        }
-
-        // Filter by subject if not 'all'
-        if (subjectFilter && subjectFilter !== 'all') {
-            entries = entries.filter(e =>
-                e.subject === subjectFilter || (e.isMe && e.subject === subjectFilter)
-            );
         }
 
         // Sort descending
@@ -477,12 +484,12 @@
                         <div class="lb-rank ${rankIcons[i] || ''}">
                             ${i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : '#' + (i+1)}
                         </div>
-                        <div class="lb-avatar">${e.avatar || '??'}</div>
+                        <div class="lb-avatar">${escapeHtml(e.avatar || '??')}</div>
                         <div class="lb-info">
-                            <div class="lb-name">${e.name}${e.isMe ? ' <span style="color:#10B981;font-size:0.7rem;">(You)</span>' : ''}</div>
-                            <div class="lb-sub">${e.subject} · ${e.games} game${e.games !== 1 ? 's' : ''}</div>
+                            <div class="lb-name">${escapeHtml(e.name)}${e.isMe ? ' <span style="color:#10B981;font-size:0.7rem;">(You)</span>' : ''}</div>
+                            <div class="lb-sub">${escapeHtml(e.subject)} · ${Number(e.games) || 0} game${e.games !== 1 ? 's' : ''}</div>
                         </div>
-                        <div class="lb-score">${e.score}<small>pts</small></div>
+                        <div class="lb-score">${Number(e.score) || 0}<small>pts</small></div>
                     </div>
                 `).join('')
             }
@@ -601,11 +608,13 @@
             log.warn(`AI returned only ${aiQuestions.length} questions — falling back to static bank.`);
             pool = _buildStaticPool(sub, ceiling);
 
-            // Splice in whatever AI questions did arrive at the front
-            if (aiQuestions.length > 0) {
-                pool.splice(0, Math.min(aiQuestions.length, 2), ...aiQuestions.slice(0, 2));
-                log.ai(`Spliced ${Math.min(aiQuestions.length, 2)} partial AI question(s) into static pool.`);
-                _showAIBadge(aiQuestions.length);
+            // AI questions are at the ceiling difficulty, so they replace the
+            // last (hardest) slots and the Basic warm-up stays at the start
+            if (aiQuestions.length > 0 && pool.length > 0) {
+                const n = Math.min(aiQuestions.length, 2, pool.length);
+                pool.splice(pool.length - n, n, ...aiQuestions.slice(0, n));
+                log.ai(`Spliced ${n} partial AI question(s) into the end of the static pool.`);
+                _showAIBadge(n);
             }
         }
 
@@ -704,6 +713,7 @@
         });
 
         state.answered = false;
+        state.qStartedAt = Date.now();
 
         // Start timer
         startTimer(30);
@@ -770,7 +780,7 @@
 
         showFeedback(false, `⏱️ Time's up! The correct answer was: ${q.options[q.correct]}. ${q.explanation}`);
 
-        state.timeTaken.push(30);
+        state.timeTaken.push(_secondsOnQuestion());
 
         setTimeout(nextQuestion, 2000);
     }
@@ -786,7 +796,8 @@
 
         const q       = state.questions[state.currentQ];
         const isRight = selectedIndex === q.correct;
-        const timeSec = 30 - state.timeLeft;
+        // Real time spent: 30 − timeLeft goes negative after the +10s power-up
+        const timeSec = _secondsOnQuestion();
         state.timeTaken.push(timeSec);
 
         const btns = document.querySelectorAll('.option-btn');
@@ -799,7 +810,8 @@
 
         if (isRight) {
             // Score: base 10pts + time bonus + streak bonus
-            const timeBonus   = Math.max(0, Math.floor((state.timeLeft / 30) * 5));
+            // 0–5 points; the +10s power-up must not push it past 5
+            const timeBonus   = Math.max(0, Math.floor((Math.min(state.timeLeft, 30) / 30) * 5));
             const streakBonus = Math.min(state.streak * 2, 10);
             const pts         = 10 + timeBonus + streakBonus;
             state.score       += pts;
@@ -823,6 +835,10 @@
         }
 
         setTimeout(nextQuestion, 2000);
+    }
+
+    function _secondsOnQuestion() {
+        return Math.max(0, Math.round((Date.now() - (state.qStartedAt || Date.now())) / 1000));
     }
 
     function showFeedback(isCorrect, text) {
@@ -999,7 +1015,15 @@
                     avgTimeSec:   avgTime,
                     pointsEarned: lhPoints,
                 })
-            }).catch(() => {}); // Fail silently — localStorage is the source of truth for now
+            }).then(async res => {
+                if (res.ok) return;
+                const body = await res.json().catch(() => ({}));
+                log.warn(`Result not recorded on the server (HTTP ${res.status}: ${body.error || 'unknown'}).`);
+                if (body.error === 'free_game_used') {
+                    document.getElementById('pointsEarnedBadge').innerHTML =
+                        '<i class="fas fa-lock"></i> Free game already used — activate the Core Bundle to earn points';
+                }
+            }).catch(() => log.warn('Could not reach the server to record this result.'));
         }
 
         showScreen('resultsScreen');
@@ -1087,55 +1111,64 @@
 
         // Broad topic map — patterns match common words in question text and explanations.
         // For AI questions that don't use syllabus keywords, we fall back to difficulty-based labels.
-        const topicMap = {
-            // Maths
-            'triangle|hypotenuse|pythag|right.?angled':    'Pythagoras & Trigonometry',
-            'gradient|slope|intercept|coordinate':          'Coordinate Geometry',
-            'factorise|factori[sz]|quadratic|expand':       'Algebra — Quadratics',
-            'percent|discount|profit|tax|interest|price':   'Percentages & Finance',
-            'area|perimeter|volume|surface|circumference':  'Mensuration (Area/Volume)',
-            'speed|distance|time|rate|km.?h|m.?s':         'Speed, Distance & Time',
-            'probability|chance|event|likelihood':          'Probability',
-            'sequence|nth.?term|pattern|series':            'Sequences',
-            'fraction|decimal|ratio|proportion|simplif':    'Number & Ratio',
-            'equation|solve|algebra|expression|variable':   'Algebra',
-            'angle|geometry|parallel|perpendicular':        'Geometry',
-            // Biology
-            'photosynthesis|chlorophyll|glucose|light':     'Photosynthesis',
-            'respiration|atp|aerobic|anaerobic|oxygen':     'Respiration',
-            'osmosis|diffusion|concentration|membrane':     'Transport in Cells',
-            'dna|allele|dominant|recessive|punnett|gene':   'Genetics',
-            'food chain|ecosystem|trophic|energy.?transfer|predator': 'Ecology',
-            'cell|organelle|mitochondria|nucleus|cytoplasm':'Cell Biology',
-            'heart|blood|circulation|artery|vein':          'Circulatory System',
-            'enzyme|digest|stomach|intestine|amylase':      'Digestion',
-            'hormone|nervous|neuron|reflex':                'Nervous System & Hormones',
-            'population|species|habitat|organism':          'Ecology & Populations',
-            // Chemistry
-            'mole|molar|stoichiom':                        'Mole Calculations',
-            'acid|base|alkali|ph|salt|neutrali':            'Acids, Bases & Salts',
-            'ionic|covalent|metallic|bond':                 'Chemical Bonding',
-            'electrolysis|cathode|anode|electrode':         'Electrolysis',
-            'rate|collision|catalyst|activation':           'Rates of Reaction',
-            'atom|proton|neutron|electron|element|period':  'Atomic Structure',
-            'organic|alkane|alkene|polymer|carbon':         'Organic Chemistry',
-            'react|product|equation|compound|formula':      'Chemical Reactions',
-            'metal|non.?metal|reactivity|extract':          'Metals & Reactivity',
-            // Physics
-            'force|newton|acceleration|mass':               'Forces & Newton\'s Laws',
-            'current|voltage|resistance|ohm|circuit|volt':  'Electricity & Circuits',
-            'wave|frequency|wavelength|sound|light':        'Waves',
-            'energy|work|power|joule|watt|kinetic|potential': 'Energy & Power',
-            'radioactiv|alpha|beta|gamma|nuclear|decay':    'Radioactivity',
-            'pressure|fluid|density|float|sink':            'Pressure & Density',
-            'motion|velocity|displacement|acceleration':    'Motion & Kinematics',
-            // ICT
-            'binary|decimal|hexadecimal|bit|byte':          'Number Systems',
-            'database|primary key|record|field|query':      'Databases',
-            'network|protocol|http|smtp|dns|packet':        'Networks & Protocols',
-            'algorithm|pseudocode|flowchart|loop|variable': 'Algorithms & Programming',
-            'cpu|memory|ram|storage|input|output':          'Computer Hardware',
+        // Topic keywords per subject. Only the played subject's topics are
+        // checked, so a Physics question about light is never labelled
+        // Photosynthesis, and a Biology energy question never becomes Physics.
+        const TOPICS_BY_SUBJECT = {
+            'Mathematics': {
+                'triangle|hypotenuse|pythag|right.?angled':    'Pythagoras & Trigonometry',
+                'gradient|slope|intercept|coordinate':          'Coordinate Geometry',
+                'factorise|factori[sz]|quadratic|expand':       'Algebra — Quadratics',
+                'percent|discount|profit|tax|interest|price':   'Percentages & Finance',
+                'area|perimeter|volume|surface|circumference':  'Mensuration (Area/Volume)',
+                'speed|distance|time|rate|km.?h|m.?s':         'Speed, Distance & Time',
+                'probability|chance|event|likelihood':          'Probability',
+                'sequence|nth.?term|pattern|series':            'Sequences',
+                'fraction|decimal|ratio|proportion|simplif':    'Number & Ratio',
+                'equation|solve|algebra|expression|variable':   'Algebra',
+                'angle|geometry|parallel|perpendicular':        'Geometry',
+            },
+            'Biology': {
+                'photosynthesis|chlorophyll|glucose|light':     'Photosynthesis',
+                'respiration|atp|aerobic|anaerobic|oxygen':     'Respiration',
+                'osmosis|diffusion|concentration|membrane':     'Transport in Cells',
+                'dna|allele|dominant|recessive|punnett|gene':   'Genetics',
+                'food chain|ecosystem|trophic|energy.?transfer|predator': 'Ecology',
+                'cell|organelle|mitochondria|nucleus|cytoplasm':'Cell Biology',
+                'heart|blood|circulation|artery|vein':          'Circulatory System',
+                'enzyme|digest|stomach|intestine|amylase':      'Digestion',
+                'hormone|nervous|neuron|reflex':                'Nervous System & Hormones',
+                'population|species|habitat|organism':          'Ecology & Populations',
+            },
+            'Chemistry': {
+                'mole|molar|stoichiom':                        'Mole Calculations',
+                'acid|base|alkali|\\bph\\b|salt|neutrali':            'Acids, Bases & Salts',
+                'ionic|covalent|metallic|bond':                 'Chemical Bonding',
+                'electrolysis|cathode|anode|electrode':         'Electrolysis',
+                'rate|collision|catalyst|activation':           'Rates of Reaction',
+                'atom|proton|neutron|electron|element|period':  'Atomic Structure',
+                'organic|alkane|alkene|polymer|carbon':         'Organic Chemistry',
+                'react|product|equation|compound|formula':      'Chemical Reactions',
+                'metal|non.?metal|reactivity|extract':          'Metals & Reactivity',
+            },
+            'Physics': {
+                'force|newton|acceleration|mass':               'Forces & Newton\'s Laws',
+                'current|voltage|resistance|ohm|circuit|volt':  'Electricity & Circuits',
+                'wave|frequency|wavelength|sound|light':        'Waves',
+                'energy|work|power|joule|watt|kinetic|potential': 'Energy & Power',
+                'radioactiv|alpha|beta|gamma|nuclear|decay':    'Radioactivity',
+                'pressure|fluid|density|float|sink':            'Pressure & Density',
+                'motion|speed|distance|velocity|displacement':  'Motion & Kinematics',
+            },
+            'ICT': {
+                'binary|decimal|hexadecimal|bit|byte':          'Number Systems',
+                'database|primary key|record|field|query':      'Databases',
+                'network|protocol|http|smtp|dns|packet':        'Networks & Protocols',
+                'algorithm|pseudocode|flowchart|loop|variable': 'Algorithms & Programming',
+                'cpu|memory|ram|storage|input|output':          'Computer Hardware',
+            },
         };
+        const topicMap = TOPICS_BY_SUBJECT[subject] || {};
 
         const identified = new Set();
         missed.forEach(q => {
@@ -1223,6 +1256,11 @@
     /* ==============================================================
        UTILITY
        ============================================================== */
+    function escapeHtml(v) {
+        return String(v ?? '').replace(/[&<>"']/g, c =>
+            ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[c]);
+    }
+
     function shuffleArray(arr) {
         const a = [...arr];
         for (let i = a.length - 1; i > 0; i--) {
@@ -1241,6 +1279,14 @@
     checkStartAvailable();
     buildLeaderboard('all');
     log.ok('Exam Arena ready. Lobby loaded.');
+
+    // auth.js loads after this file. Once it has synced bundle and free-game
+    // state from the server, check again whether the student may start.
+    window.addEventListener('load', async () => {
+        if (!window.LearnHubAuth) return;
+        await LearnHubAuth.syncProfile();
+        if (!state.gameActive) checkStartAvailable();
+    });
 
     // Check if arriving from leaderboard anchor link
     if (window.location.hash === '#leaderboard') {
